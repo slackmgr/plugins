@@ -13,6 +13,11 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-02
+
+### Changed
+- Bump `github.com/slackmgr/types` to v0.17.0
+
 ## [0.4.4] - 2026-12-02
 
 ### Changed
@@ -99,7 +104,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-dynamodb-plugin` to `github.com/slackmgr/plugins/dynamodb`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.4...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.5...HEAD
+[0.4.5]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.4...dynamodb/v0.4.5
 [0.4.4]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.3...dynamodb/v0.4.4
 [0.4.3]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.2...dynamodb/v0.4.3
 [0.4.2]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.1...dynamodb/v0.4.2
