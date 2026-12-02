@@ -13,6 +13,11 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-02
+
+### Changed
+- Bump `github.com/slackmgr/types` to v0.16.0
+
 ## [0.3.2] - 2026-11-24
 
 ### Changed
@@ -95,7 +100,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 - Renamed shared types dependency from `github.com/slackmgr/slack-manager-common` to `github.com/slackmgr/types` (v0.3.0); all public API references updated accordingly
 - Module path updated from `github.com/slackmgr/slack-manager-sqs-plugin` to `github.com/slackmgr/plugins/sqs`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/sqs/v0.3.2...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/sqs/v0.3.3...HEAD
+[0.3.3]: https://github.com/slackmgr/plugins/compare/sqs/v0.3.2...sqs/v0.3.3
 [0.3.2]: https://github.com/slackmgr/plugins/compare/sqs/v0.3.1...sqs/v0.3.2
 [0.3.1]: https://github.com/slackmgr/plugins/compare/sqs/v0.3.0...sqs/v0.3.1
 [0.3.0]: https://github.com/slackmgr/plugins/compare/sqs/v0.2.7...sqs/v0.3.0
