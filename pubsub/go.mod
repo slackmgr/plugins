@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	cloud.google.com/go/pubsub/v2 v2.7.0
-	github.com/slackmgr/types v0.16.0
+	github.com/slackmgr/types v0.17.0
 )
 
 require (

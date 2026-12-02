@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/slackmgr/types v0.16.0
+	github.com/slackmgr/types v0.17.0
 	github.com/stretchr/testify v1.12.1
 )
 
