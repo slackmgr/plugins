@@ -10,6 +10,11 @@ Versions are tagged using the `oidc/vX.Y.Z` convention per the
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
+### Changed
+- Bump `github.com/slackmgr/types` to v0.16.0
+
 ## [0.2.0] - 2026-11-24
 
 ### Added
@@ -35,6 +40,7 @@ Versions are tagged using the `oidc/vX.Y.Z` convention per the
 - Stale key sets are refreshed in the background, downloads are detached from the request that triggered them, tokens of other issuers never trigger downloads, and keys are matched by key ID and algorithm
 - The default HTTP client only follows redirects to https URLs (or http URLs of localhost)
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/oidc/v0.2.0...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/oidc/v0.2.1...HEAD
+[0.2.1]: https://github.com/slackmgr/plugins/compare/oidc/v0.2.0...oidc/v0.2.1
 [0.2.0]: https://github.com/slackmgr/plugins/compare/oidc/v0.1.0...oidc/v0.2.0
 [0.1.0]: https://github.com/slackmgr/plugins/releases/tag/oidc/v0.1.0
