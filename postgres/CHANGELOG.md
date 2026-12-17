@@ -13,6 +13,8 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
 ### Added
 - Insights: hourly event counts. Schema migration 6 adds the tables `<events table>_hourly` (counts by hour, type, reason, channel and client) and `<events table>_hourly_state` (the time range they cover). The writer client's maintenance goroutine updates them every 5 minutes (first one minute after `Init`), counting each complete hour once it ended 5 minutes ago and the last 2 covered hours again for late events, and deletes counts older than the retention. The first runs count the existing events
 - Insights: readers answer count queries that group and filter only by time bucket (whole hours), type, reason, channel and client from the hourly counts for the complete hours they cover, and from the events for the rest of the time range. Readers that cannot read the hourly tables, or a schema without them, count the events as before
@@ -176,7 +178,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-postgres-plugin` to `github.com/slackmgr/plugins/postgres`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.3...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.9.0...HEAD
+[0.9.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.3...postgres/v0.9.0
 [0.8.3]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.2...postgres/v0.8.3
 [0.8.2]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.1...postgres/v0.8.2
 [0.8.1]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.0...postgres/v0.8.1
