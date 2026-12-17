@@ -29,7 +29,7 @@
 //
 // # Database Tables
 //
-// Six tables are created automatically by [Client.Init] (table names are
+// Eight tables are created automatically by [Client.Init] (table names are
 // configurable via the corresponding With* options):
 //
 //   - issues — Slack issues with correlation IDs, open/closed state, and TTL
@@ -38,6 +38,8 @@
 //   - channel_processing_state — Per-channel processing timestamps
 //   - schema_migrations — Applied schema migrations
 //   - insights_events — Insights events, partitioned by day (see Insights)
+//   - insights_events_hourly, insights_events_hourly_state — Hourly event
+//     counts and the time range they cover (see Insights)
 //
 // Each table includes a version column and an attrs JSONB column that holds
 // the full serialised entity.
@@ -65,8 +67,9 @@
 // With [WithInsightsEnabled] the [Client] implements [types.InsightsSinkProvider]
 // and [types.InsightsReaderProvider], using a dedicated connection pool and
 // daily partitions that are created and dropped automatically (see
-// [WithInsightsRetention]). Read-only consumers use [NewInsightsReader], which
-// needs only SELECT privileges and never runs DDL.
+// [WithInsightsRetention]). The client also keeps hourly event counts, which
+// readers use for count queries over long time ranges. Read-only consumers use
+// [NewInsightsReader], which needs only SELECT privileges and never runs DDL.
 //
 // # Schema Validation
 //

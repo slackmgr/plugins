@@ -153,18 +153,19 @@ client := postgres.New(
 
 `Init` manages schema creation and evolution automatically using a migrations table. On startup it runs any migrations that have not yet been applied and records them in a `schema_migrations` table. Migrations are applied atomically under a PostgreSQL advisory lock, so it is safe to call `Init` concurrently from multiple instances.
 
-Six tables are created on first `Init`:
+Eight tables are created on first `Init`:
 
 - **`issues`** — Slack issues with correlation IDs and open/closed state
 - **`alerts`** — Alert records
 - **`move_mappings`** — Issue move tracking between channels
 - **`channel_processing_state`** — Per-channel processing state (timestamps, last activity, open issue count)
 - **`insights_events`** — Insights events, range-partitioned by day on `occurred_at` (migration 4; migration 5 added the `client` column and the `(client, occurred_at)` index). Always created, but empty unless insights is enabled. Daily partitions are named `<table>_pYYYYMMDD`.
+- **`insights_events_hourly`** and **`insights_events_hourly_state`** — Hourly event counts and the time range they cover (migration 6, see [Hourly counts](#hourly-counts)). Named after the events table.
 - **`schema_migrations`** — Migration tracking (version + applied timestamp)
 
 All data tables include a `version` column for data-format versioning and an `attrs` JSONB column for flexible storage (nullable in `insights_events`). The `issues` and `alerts` tables additionally include an `expires_at` column used for TTL.
 
-`DropAllData` also drops the insights table and all its partitions.
+`DropAllData` also drops the insights tables and all partitions.
 
 Use `WithSchemaMigrationsTable` to customise the migrations table name (useful when running multiple instances in the same database):
 
@@ -208,6 +209,8 @@ When insights is enabled, `Init` runs partition maintenance once, then a backgro
 1. **Create** the partitions for yesterday through today + 3 days (`CREATE TABLE IF NOT EXISTS <table>_pYYYYMMDD PARTITION OF <table> ...`).
 2. **Drop** partitions whose whole day is older than the retention (`WithInsightsRetention`, default 30 days, minimum 24h). Only tables named `<table>_pYYYYMMDD` are considered. Dropping a partition is O(1) and creates no bloat. If a long-running reader blocks the drop, it is retried an hour later.
 
+The same goroutine also builds missing partition indexes and updates the hourly counts, first one minute after `Init` and then every 5 minutes (see [Indexes](#indexes) and [Hourly counts](#hourly-counts)).
+
 Creating a partition for a new day briefly takes an `ACCESS EXCLUSIVE` lock on the parent table (once per day, because partitions are pre-created). Existing partitions take no lock.
 
 The writer user must own the events table (it runs the DDL). Because retention is day-granular, up to one extra day of events can remain beyond the configured retention.
@@ -217,6 +220,26 @@ The writer user must own the events table (it runs the DDL). Because retention i
 Frequently filtered fields are columns (`type`, `reason`, `channel_id`, `related_channel_id`, `issue_id`, `correlation_id`, `severity`, `route_key`, `actor_id`, `client`). The rest is stored in the nullable `attrs` JSONB column, with the keys `prevSeverity`, `alertType`, `host`, `author`, `actorName`, `count`, `detail` and `values` (an object of numbers). `attrs` is `NULL` when all of them are empty. The row `version` is `InsightsEventModelVersion`.
 
 Events contain some personal data: `actor_id` and `actorName` (the Slack user ID and real name of users who run commands), the alert `host` and `author`, and the `client` (it falls back to the alert `username`, which some integrations set to a person's name). They are kept for the insights retention (`WithInsightsRetention`, default 30 days).
+
+### Indexes
+
+The events table has these indexes (each partition gets its own copy):
+
+- `(channel_id, type, occurred_at)` — queries for channels, and the latest events of a channel
+- `(type, occurred_at) INCLUDE (issue_id)` — queries for event types across all channels, and index-only distinct issue counts (migration 6)
+- `(client, occurred_at)`, `(issue_id, occurred_at)` and a BRIN index on `occurred_at`
+
+Migration 6 creates the type index on the parent table only (`CREATE INDEX ... ON ONLY`), which is instant and locks no partition. Partitions created afterwards get it automatically. The maintenance goroutine builds it on the existing partitions one at a time, each in its own short transaction, and attaches it to the parent index (which becomes valid when all partitions have it). Only the partition being indexed is locked against writes, and only today's partition gets writes, so insights writes are delayed at most for the time it takes to index today's events. If today's partition is busy (`lock_timeout`), it is retried in the next run.
+
+### Hourly counts
+
+Dashboards often count events over long time ranges (e.g. 30 days), which reads every event when done on the events table. The writer client therefore keeps hourly counts by event type, reason, channel and client in `<table>_hourly`, and the time range they cover in `<table>_hourly_state`.
+
+Every 5 minutes, the maintenance goroutine counts every complete hour that ended at least 5 minutes ago, in chunks of 6 hours, each in its own transaction. Each run also counts the last 2 covered hours again, so events written late (e.g. after write retries) are included. The first run after migration 6 counts the existing events (the whole retention), spread over several runs if needed (each run stops starting new chunks after 30 seconds). Counts older than the retention are deleted.
+
+The readers use them automatically for count queries (`CountInsightsEvents` without `Distinct`) that group and filter only by time bucket (whole hours), type, reason, channel and client: complete hours in the covered range are read from the hourly counts, the rest of the time range from the events. The result is the same as counting the events, except for events written more than 2 hours after they occurred, which only the events table includes. Other queries (other dimensions or filters, distinct counts, value stats and event lists) always read the events.
+
+A reader reads the covered range at most once a minute. If the tables do not exist yet (schema older than version 6), the reader may not read them, or no counts have been computed yet, it counts the events instead (and logs once at info level if the tables are not readable).
 
 ### Read-only access
 
@@ -251,14 +274,24 @@ rows, err := reader.CountInsightsEvents(ctx, &types.InsightsCountQuery{...})
 Required grants (the partitions are read through the parent table, so new partitions need **no** additional grants; this is verified by the integration tests):
 
 ```sql
-GRANT SELECT ON issues, insights_events, schema_migrations TO insights_reader;
+GRANT SELECT ON issues, insights_events, insights_events_hourly, insights_events_hourly_state, schema_migrations TO insights_reader;
 ```
 
-(Use your configured table names.) `issues` is needed by `LoadOpenIssues`, `schema_migrations` by `CheckSchema`. The grants are table-level, so columns added by later migrations (such as `client` in migration 5) need no additional grants.
+(Use your configured table names.) `issues` is needed by `LoadOpenIssues`, `schema_migrations` by `CheckSchema`, and the hourly tables by count queries over the hourly counts (without them, counts read the events, which is slower). The grants are table-level, so columns added by later migrations (such as `client` in migration 5) need no additional grants.
+
+Migration 6 grants `SELECT` on the hourly tables to every role that has `SELECT` on the events table at the time it runs, so an existing reader needs no new grant. Roles granted access later need the full grant above.
 
 ### Migration 5 (`client` column)
 
 Migration 5 runs `ALTER TABLE <table> ADD COLUMN IF NOT EXISTS client TEXT NOT NULL DEFAULT ''` and `CREATE INDEX IF NOT EXISTS <table>_client_time_idx ON <table> (client, occurred_at)` on the partitioned parent table. PostgreSQL applies both to all existing partitions, and to partitions created later. Adding the column is a metadata-only change (no table rewrite); events recorded before the migration have an empty `client`. Building the index on existing partitions blocks inserts into the events table while it runs (insights writes may fail and lose their batch, alert processing is not affected); the time depends on the amount of retained events.
+
+### Migration 6 (type index and hourly counts)
+
+Migration 6 creates the type index on the events table (parent only, see [Indexes](#indexes)), the hourly count tables with their indexes, and grants `SELECT` on them to the roles that can read the events table. It takes no lock on the partitions and does not block insights writes. The maintenance goroutine then builds the partition indexes and counts the existing events, starting one minute after `Init`.
+
+### Queries
+
+A filter list with one value is compared with `=` (rather than `= ANY`), so that the planner can use an ordered index scan. Distinct counts deduplicate with a hash aggregate before counting.
 
 Count and stats queries fetch one row more than the limit. Without an explicit `Limit`, a query matching more than `types.MaxInsightsRows` groups fails with `types.ErrInsightsTooManyRows`; with one, the extra rows are dropped.
 

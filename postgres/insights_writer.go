@@ -194,24 +194,36 @@ func (c *Client) startInsightsMaintenance(ctx context.Context) {
 	go c.runInsightsMaintenance(maintCtx)
 }
 
+// runInsightsMaintenance maintains the partitions hourly, and builds missing partition indexes and updates the
+// hourly counts (rollups) first after a short delay, then at the rollup interval.
 func (c *Client) runInsightsMaintenance(ctx context.Context) {
 	defer c.insightsWg.Done()
 
 	ticker := time.NewTicker(insightsMaintenanceInterval)
 	defer ticker.Stop()
 
+	rollupTimer := time.NewTimer(c.opts.insightsRollupFirstDelay)
+	defer rollupTimer.Stop()
+
+	run := func(fn func(context.Context) error, msg string) {
+		runCtx, cancel := context.WithTimeout(ctx, insightsMaintenanceTimeout)
+		err := fn(runCtx)
+		cancel()
+
+		if err != nil && ctx.Err() == nil {
+			c.logger.Errorf("%s: %v", msg, err)
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runCtx, cancel := context.WithTimeout(ctx, insightsMaintenanceTimeout)
-			err := c.maintainInsightsPartitions(runCtx)
-			cancel()
-
-			if err != nil && ctx.Err() == nil {
-				c.logger.Errorf("failed to maintain insights partitions: %v", err)
-			}
+			run(c.maintainInsightsPartitions, "failed to maintain insights partitions")
+		case <-rollupTimer.C:
+			run(c.runInsightsRollup, "failed to update insights rollups")
+			rollupTimer.Reset(c.opts.insightsRollupInterval)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slackmgr/types"
@@ -35,7 +36,7 @@ func (c *Client) InsightsReader() types.InsightsReader { //nolint:ireturn // int
 		return nil
 	}
 
-	return &insightsQueries{conn: func() pool { return c.insightsConn }, opts: c.opts}
+	return &insightsQueries{conn: func() pool { return c.insightsConn }, opts: c.opts, logger: c.logger}
 }
 
 // InsightsReader is a standalone, read-only [types.InsightsReader] for consumers (e.g. dashboards) that only
@@ -61,7 +62,7 @@ func NewInsightsReader(logger types.Logger, opts ...Option) *InsightsReader {
 	}
 
 	r := &InsightsReader{logger: logger.WithField("plugin", "postgres"), opts: o}
-	r.insightsQueries = &insightsQueries{conn: func() pool { return r.conn }, opts: o}
+	r.insightsQueries = &insightsQueries{conn: func() pool { return r.conn }, opts: o, logger: r.logger}
 
 	return r
 }
@@ -125,8 +126,13 @@ func (r *InsightsReader) CheckSchema(ctx context.Context) error {
 
 // insightsQueries implements the insights queries over a connection pool. It is shared by [Client] and [InsightsReader].
 type insightsQueries struct {
-	conn func() pool
-	opts *options
+	conn   func() pool
+	opts   *options
+	logger types.Logger
+
+	coverageMu     sync.Mutex
+	coverage       rollupCoverage
+	coverageWarned bool
 }
 
 // sqlArgs collects bind parameters and returns their placeholders.
@@ -260,10 +266,19 @@ func toStrings[T ~string](in []T) []string {
 
 // whereClause builds the WHERE conditions (without the WHERE keyword) for the filter.
 func whereClause(f *types.InsightsFilter, args *sqlArgs) []string {
-	conds := []string{
-		"occurred_at >= " + args.add(f.From),
-		"occurred_at < " + args.add(f.To),
-	}
+	return append(timeConds("occurred_at", f.From, f.To, args), filterConds(f, args)...)
+}
+
+// timeConds builds the conditions for the time range [from, to) of the column.
+func timeConds(column string, from, to time.Time, args *sqlArgs) []string {
+	return []string{column + " >= " + args.add(from), column + " < " + args.add(to)}
+}
+
+// filterConds builds the conditions for everything in the filter except the time range. A list with one value is
+// compared with "=", not "= ANY", so that the planner can use an ordered index scan (e.g. for the latest events of
+// one channel).
+func filterConds(f *types.InsightsFilter, args *sqlArgs) []string {
+	var conds []string
 
 	lists := []struct {
 		column string
@@ -279,7 +294,11 @@ func whereClause(f *types.InsightsFilter, args *sqlArgs) []string {
 	}
 
 	for _, l := range lists {
-		if len(l.values) > 0 {
+		switch len(l.values) {
+		case 0:
+		case 1:
+			conds = append(conds, l.column+" = "+args.add(l.values[0]))
+		default:
 			conds = append(conds, l.column+" = ANY("+args.add(l.values)+")")
 		}
 	}
@@ -353,29 +372,10 @@ func (q *insightsQueries) CountInsightsEvents(ctx context.Context, query *types.
 		return nil, err
 	}
 
-	var args sqlArgs
-
-	exprs, err := groupBy(query.GroupBy, query.Bucket, &args)
+	stmt, args, err := q.countStatement(ctx, conn, query)
 	if err != nil {
 		return nil, err
 	}
-
-	countExpr := "COUNT(*)"
-
-	if query.Distinct != "" {
-		expr := dimensionExpr(query.Distinct, "")
-		if expr == "" {
-			return nil, fmt.Errorf("invalid distinct dimension %q", query.Distinct)
-		}
-
-		countExpr = fmt.Sprintf("COUNT(DISTINCT %s) FILTER (WHERE %s <> '')", expr, expr)
-	}
-
-	conds := whereClause(&query.InsightsFilter, &args)
-
-	stmt := "SELECT " + strings.Join(append(exprs, countExpr), ", ") + " FROM " + q.opts.insightsEventsTable +
-		" WHERE " + strings.Join(conds, " AND ") +
-		groupTail(len(exprs), query.OrderByCountDesc, query.EffectiveLimit(), &args)
 
 	rows, err := conn.Query(ctx, stmt, args...)
 	if err != nil {

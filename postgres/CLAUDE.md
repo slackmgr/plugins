@@ -38,18 +38,23 @@ go test -tags=integration -run TestName ./...
 
 - **`insights_writer.go`** — Insights write side on `Client`: `InsightsSink`, `WriteInsightsEvents` (`CopyFrom` on the dedicated insights pool), the plugin-owned `attrs` JSON layout (`insightsAttrs`), and daily partition maintenance (`maintainInsightsPartitions`: create yesterday..today+3, drop beyond retention; each step in its own tx under `pg_try_advisory_xact_lock(insightsPartitionLockKey)`; run at the end of `Init`, then hourly in a goroutine drained by `Close`; errors logged, never fail `Init`). Uses the injectable clock `options.nowFn`.
 
+- **`insights_rollup.go`** — Run by the same goroutine (first after `insightsRollupFirstDelay`, then every `insightsRollupInterval`; both overridable in tests via `SetRollupTiming`): `ensureInsightsTypeIndexes` builds the migration 6 type index on partitions that lack it, one partition per tx, and attaches it to the parent index (lock timeouts are skipped and retried); `rollupInsights` maintains the hourly counts (`<table>_hourly`) and their covered range (`<table>_hourly_state`, single row): retention delete, then 6-hour chunks from `covered_to - 2h` to the last hour that ended 5 minutes ago, each chunk replacing its hours and extending `covered_to` in one tx. All under the partition advisory lock, with `SET LOCAL statement_timeout = '60s'`.
+
+- **`insights_reader_rollup.go`** — `countStatement`: distinct counts as `SELECT DISTINCT` + outer `COUNT`; counts that only use the rollup dimensions/filters (`rollupEligible`) read the covered whole hours from `<table>_hourly` and the head/tail of the range from the events (`UNION ALL`). The covered range is cached per reader for a minute; a missing table or privilege (42P01/42501) or no state row means events only.
+
 - **`insights_reader.go`** — `insightsQueries` (shared SQL for `types.InsightsReader`: whitelisted dimension/aggregate expressions, bind parameters only, keyset pagination on `(occurred_at, id)`), used by `Client.InsightsReader()` (insights pool) and the standalone read-only `InsightsReader` (`NewInsightsReader`, `Connect`, `Close`, `CheckSchema`). The standalone reader never runs migrations/DDL or goroutines; its pool has `default_transaction_read_only=on`. Read-only consumers must not call `Client.Init`.
 
 - **`export_test.go`** — Exports internal symbols (`validateTableName`, `getIssueInsertSQL`, etc.) for use in `_internal_test.go` files.
 
 **Database schema:**
 
-Six tables (names configurable via `With*Table` options):
+Eight tables (names configurable via `With*Table` options; the hourly tables are named after the events table):
 - `issues` — with correlation IDs, open/closed state, TTL (`expires_at`)
 - `alerts` — with TTL (`expires_at`)
 - `move_mappings` — issue move tracking between channels
 - `channel_processing_state` — per-channel processing timestamps
 - `insights_events` — insights events (migration 4; migration 5 added the `client` column and `(client, occurred_at)` index), `PARTITION BY RANGE (occurred_at)` with daily partitions `<table>_pYYYYMMDD` managed by the writer `Client` (no default partition). Columns for filterable fields, nullable `attrs` JSONB for the rest. Table name must be an identifier of at most 40 chars. Always created, even when insights is disabled, to keep migrations linear. `dropStatements()` drops it (CASCADE drops partitions).
+- `insights_events_hourly`, `insights_events_hourly_state` — hourly counts by (hour, type, reason, channel_id, client) and their covered range (migration 6, which also adds the `(type, occurred_at) INCLUDE (issue_id)` index on the events parent `ON ONLY`, and grants SELECT on the new tables to roles that can read the events table)
 - `schema_migrations` — tracks applied migration versions (`version INTEGER PRIMARY KEY`, `applied_at TIMESTAMPTZ`)
 
 All data tables include a `version` column and an `attrs` JSONB column for the serialised entity.

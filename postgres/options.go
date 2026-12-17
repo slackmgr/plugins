@@ -81,6 +81,8 @@ type options struct {
 	insightsPoolMaxConnections      int32
 	insightsStatementTimeout        time.Duration
 	insightsReadStatementTimeout    time.Duration
+	insightsRollupFirstDelay        time.Duration    // delay of the first rollup and index run after Init
+	insightsRollupInterval          time.Duration    // interval of the rollup and index runs
 	nowFn                           func() time.Time // test hook, defaults to time.Now
 }
 
@@ -116,7 +118,24 @@ func newOptions() *options {
 		insightsPoolMaxConnections:   2,
 		insightsStatementTimeout:     5 * time.Second,
 		insightsReadStatementTimeout: 15 * time.Second,
+		insightsRollupFirstDelay:     insightsRollupFirstDelay,
+		insightsRollupInterval:       insightsRollupInterval,
 	}
+}
+
+// insightsHourlyTable returns the name of the table with the hourly event counts (rollups).
+func (o *options) insightsHourlyTable() string {
+	return o.insightsEventsTable + "_hourly"
+}
+
+// insightsHourlyStateTable returns the name of the table with the time range that the hourly counts cover.
+func (o *options) insightsHourlyStateTable() string {
+	return o.insightsEventsTable + "_hourly_state"
+}
+
+// insightsTypeIndex returns the name of the (type, occurred_at) index on the partitioned insights events table.
+func (o *options) insightsTypeIndex() string {
+	return o.insightsEventsTable + "_type_time_idx"
 }
 
 func WithHost(host string) Option {
@@ -249,7 +268,8 @@ func WithTTLCleanupBatchSize(n int) Option {
 // WithInsightsEnabled enables recording of insights events. It is opt-in: when set, [Client.Connect] opens a
 // second, small connection pool dedicated to insights, [Client.InsightsSink] and [Client.InsightsReader] return
 // non-nil values, and [Client.Init] creates and drops daily partitions of the insights events table (once on
-// Init, then hourly until [Client.Close]). The insights table itself is always created by the schema migrations.
+// Init, then hourly until [Client.Close]) and starts updating the hourly event counts that readers use for count
+// queries (every 5 minutes). The insights tables themselves are always created by the schema migrations.
 func WithInsightsEnabled() Option {
 	return func(o *options) { o.insightsEnabled = true }
 }
@@ -486,6 +506,32 @@ func (o *options) migrations() []migration {
 				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s_client_time_idx ON %s (client, occurred_at);`, o.insightsEventsTable, o.insightsEventsTable),
 			},
 		},
+		{
+			version: 6,
+			stmts: []string{
+				// Index for queries by event type across channels. It is created on the parent only, which is instant
+				// and locks no partition, so it starts out invalid. New partitions get it automatically; the writer
+				// client builds it on the existing partitions one at a time and attaches them (see
+				// ensureInsightsTypeIndexes). issue_id is included for index-only distinct issue counts.
+				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON ONLY %s (type, occurred_at) INCLUDE (issue_id);`, o.insightsTypeIndex(), o.insightsEventsTable),
+				// Hourly event counts, maintained by the writer client (see rollupInsights). The state table holds
+				// the time range [covered_from, covered_to) that the counts cover.
+				fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (hour TIMESTAMPTZ NOT NULL, type TEXT NOT NULL, reason TEXT NOT NULL, channel_id TEXT NOT NULL, client TEXT NOT NULL, count BIGINT NOT NULL);`, o.insightsHourlyTable()),
+				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_type_idx ON %[1]s (type, hour);`, o.insightsHourlyTable()),
+				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_chan_idx ON %[1]s (channel_id, type, hour);`, o.insightsHourlyTable()),
+				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %[1]s_hour_idx ON %[1]s (hour);`, o.insightsHourlyTable()),
+				fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id SMALLINT PRIMARY KEY CHECK (id = 1), covered_from TIMESTAMPTZ NOT NULL, covered_to TIMESTAMPTZ NOT NULL);`, o.insightsHourlyStateTable()),
+				// Every role that can read the events table (e.g. a read-only dashboard user) gets read access to
+				// the new tables, so that readers use the hourly counts without a manual grant.
+				fmt.Sprintf(`DO $$
+DECLARE g oid;
+BEGIN
+	FOR g IN SELECT DISTINCT a.grantee FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = '%[1]s'::regclass AND a.privilege_type = 'SELECT' AND a.grantee <> c.relowner LOOP
+		EXECUTE format('GRANT SELECT ON %[2]s, %[3]s TO %%s', CASE WHEN g = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(g)) END);
+	END LOOP;
+END $$;`, o.insightsEventsTable, o.insightsHourlyTable(), o.insightsHourlyStateTable()),
+			},
+		},
 	}
 }
 
@@ -496,6 +542,8 @@ func (o *options) dropStatements() []string {
 		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.moveMappingsTable),
 		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.channelProcessingStateTable),
 		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.insightsEventsTable), // also drops all partitions
+		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.insightsHourlyTable()),
+		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.insightsHourlyStateTable()),
 		fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE;", o.schemaMigrationsTable),
 	}
 }

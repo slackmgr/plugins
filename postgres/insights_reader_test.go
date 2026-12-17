@@ -36,6 +36,13 @@ func newReader(t *testing.T) (types.InsightsReader, pgxmock.PgxPoolIface) {
 
 func filter() types.InsightsFilter { return types.InsightsFilter{From: qFrom, To: qTo} }
 
+const coverageSQL = "SELECT covered_from, covered_to FROM ins_hourly_state WHERE id = 1"
+
+// expectNoRollups expects the read of the hourly counts state, with no counts computed yet.
+func expectNoRollups(mock pgxmock.PgxPoolIface) {
+	mock.ExpectQuery(coverageSQL).WillReturnRows(pgxmock.NewRows([]string{"covered_from", "covered_to"}))
+}
+
 func TestInsightsReader_NotConnected(t *testing.T) {
 	t.Parallel()
 
@@ -98,6 +105,7 @@ func TestCountInsightsEvents(t *testing.T) {
 		t.Parallel()
 
 		reader, mock := newReader(t)
+		expectNoRollups(mock)
 		mock.ExpectQuery("SELECT COUNT(*)"+baseWhere).WithArgs(qFrom, qTo).WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(int64(5)))
 
 		rows, err := reader.CountInsightsEvents(context.Background(), &types.InsightsCountQuery{InsightsFilter: filter()})
@@ -122,15 +130,32 @@ func TestCountInsightsEvents(t *testing.T) {
 		f.IssueID, f.CorrelationID, f.ActorID = "i", "c", "a"
 
 		mock.ExpectQuery("SELECT COUNT(*)"+baseWhere+
-			" AND channel_id = ANY($3) AND related_channel_id = ANY($4) AND type = ANY($5) AND reason = ANY($6)"+
-			" AND severity = ANY($7) AND route_key = ANY($8) AND client = ANY($9) AND issue_id = $10 AND correlation_id = $11 AND actor_id = $12").
-			WithArgs(qFrom, qTo, []string{"C1"}, []string{"C2"}, []string{"alert.queued"}, []string{"r"}, []string{"error"}, []string{"rk"}, []string{"prometheus"}, "i", "c", "a").
+			" AND channel_id = $3 AND related_channel_id = $4 AND type = $5 AND reason = $6"+
+			" AND severity = $7 AND route_key = $8 AND client = $9 AND issue_id = $10 AND correlation_id = $11 AND actor_id = $12").
+			WithArgs(qFrom, qTo, "C1", "C2", "alert.queued", "r", "error", "rk", "prometheus", "i", "c", "a").
 			WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(int64(0)))
 
 		rows, err := reader.CountInsightsEvents(context.Background(), &types.InsightsCountQuery{InsightsFilter: f})
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		assert.Zero(t, rows[0].Count)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("lists with several values", func(t *testing.T) {
+		t.Parallel()
+
+		reader, mock := newReader(t)
+		f := filter()
+		f.ChannelIDs = []string{"C1", "C2"}
+		f.Severities = []types.AlertSeverity{types.AlertError, types.AlertWarning}
+
+		mock.ExpectQuery("SELECT COUNT(*)"+baseWhere+" AND channel_id = ANY($3) AND severity = ANY($4)").
+			WithArgs(qFrom, qTo, []string{"C1", "C2"}, []string{"error", "warning"}).
+			WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(int64(1)))
+
+		_, err := reader.CountInsightsEvents(context.Background(), &types.InsightsCountQuery{InsightsFilter: f})
+		require.NoError(t, err)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 
@@ -166,7 +191,7 @@ func TestCountInsightsEvents(t *testing.T) {
 
 		reader, mock := newReader(t)
 
-		mock.ExpectQuery("SELECT issue_id, COUNT(DISTINCT issue_id) FILTER (WHERE issue_id <> '')"+baseWhere+" GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $3").
+		mock.ExpectQuery("SELECT g1, COUNT(d) FILTER (WHERE d <> '') FROM (SELECT DISTINCT issue_id AS g1, issue_id AS d"+baseWhere+") AS e GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $3").
 			WithArgs(qFrom, qTo, 6).
 			WillReturnRows(pgxmock.NewRows([]string{"i", "n"}).AddRow("i1", int64(4)).AddRow("i2", int64(2)))
 
@@ -242,6 +267,7 @@ func TestCountInsightsEvents(t *testing.T) {
 				t.Parallel()
 
 				reader, mock := newReader(t)
+				expectNoRollups(mock)
 				tt.expect(mock.ExpectQuery("SELECT COUNT(*)"+baseWhere).WithArgs(qFrom, qTo))
 
 				_, err := reader.CountInsightsEvents(context.Background(), query)
@@ -705,6 +731,8 @@ func TestInsightsReader_CheckSchema(t *testing.T) {
 		t.Parallel()
 
 		reader, mock := newStandalone(t)
+		mock.ExpectQuery("SELECT covered_from, covered_to FROM insights_events_hourly_state WHERE id = 1").
+			WillReturnRows(pgxmock.NewRows([]string{"covered_from", "covered_to"}))
 		mock.ExpectQuery("SELECT COUNT(*) FROM insights_events WHERE occurred_at >= $1 AND occurred_at < $2").WithArgs(qFrom, qTo).
 			WillReturnRows(pgxmock.NewRows([]string{"n"}).AddRow(int64(2)))
 

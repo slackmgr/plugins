@@ -634,7 +634,7 @@ func TestInit_InsightsMaintenance(t *testing.T) {
 func expectMigrationsApplied(mock pgxmock.PgxPoolIface) {
 	mock.ExpectExec("").WillReturnResult(pgxmock.NewResult("", 0))
 
-	for range 5 {
+	for range 6 {
 		mock.ExpectBegin()
 		mock.ExpectExec("pg_advisory_xact_lock").WithArgs(pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("", 0))
 		mock.ExpectQuery("SELECT EXISTS").WithArgs(pgxmock.AnyArg()).WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))

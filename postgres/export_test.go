@@ -125,3 +125,16 @@ var (
 	ExportEncodeInsightsCursor = encodeInsightsCursor
 	ExportDecodeInsightsCursor = decodeInsightsCursor
 )
+
+// RunInsightsRollup runs a single pass of the partition index build and the hourly counts update.
+func (c *Client) RunInsightsRollup(ctx context.Context) error {
+	return c.runInsightsRollup(ctx)
+}
+
+// SetRollupTiming overrides the delay of the first rollup run after Init and the rollup interval.
+func SetRollupTiming(firstDelay, interval time.Duration) Option {
+	return func(o *options) {
+		o.insightsRollupFirstDelay = firstDelay
+		o.insightsRollupInterval = interval
+	}
+}

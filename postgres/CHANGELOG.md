@@ -13,6 +13,16 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+### Added
+- Insights: hourly event counts. Schema migration 6 adds the tables `<events table>_hourly` (counts by hour, type, reason, channel and client) and `<events table>_hourly_state` (the time range they cover). The writer client's maintenance goroutine updates them every 5 minutes (first one minute after `Init`), counting each complete hour once it ended 5 minutes ago and the last 2 covered hours again for late events, and deletes counts older than the retention. The first runs count the existing events
+- Insights: readers answer count queries that group and filter only by time bucket (whole hours), type, reason, channel and client from the hourly counts for the complete hours they cover, and from the events for the rest of the time range. Readers that cannot read the hourly tables, or a schema without them, count the events as before
+- Insights: schema migration 6 adds an index on `(type, occurred_at) INCLUDE (issue_id)` for queries by event type across channels. It is created on the parent table only; the maintenance goroutine builds it on the existing partitions one at a time (no long lock on the events table) and attaches them
+- Migration 6 grants `SELECT` on the hourly tables to every role that can read the events table, so existing read-only users need no new grant
+
+### Changed
+- Insights: a filter list with one value is compared with `=` instead of `= ANY`, so that the latest events of one channel are read with an ordered index scan (e.g. `insights.Service.ChannelLabels`)
+- Insights: distinct counts deduplicate with a hash aggregate before counting instead of `COUNT(DISTINCT ...)`
+
 ## [0.8.3] - 2026-12-02
 
 ### Changed

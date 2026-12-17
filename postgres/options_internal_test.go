@@ -187,12 +187,44 @@ func TestMigration5_InsightsClient(t *testing.T) {
 	o.insightsEventsTable = "my_events"
 
 	migrations := o.migrations()
-	require.Len(t, migrations, 5)
+	require.GreaterOrEqual(t, len(migrations), 5)
 	require.Equal(t, 5, migrations[4].version)
 	assert.Equal(t, []string{
 		"ALTER TABLE my_events ADD COLUMN IF NOT EXISTS client TEXT NOT NULL DEFAULT '';",
 		"CREATE INDEX IF NOT EXISTS my_events_client_time_idx ON my_events (client, occurred_at);",
 	}, migrations[4].stmts)
+}
+
+func TestMigration6_InsightsTypeIndexAndRollups(t *testing.T) {
+	t.Parallel()
+
+	o := newOptions()
+	o.insightsEventsTable = "my_events"
+
+	migrations := o.migrations()
+	require.Len(t, migrations, 6)
+	require.Equal(t, 6, migrations[5].version)
+
+	stmts := migrations[5].stmts
+	require.Len(t, stmts, 7)
+	assert.Equal(t, "CREATE INDEX IF NOT EXISTS my_events_type_time_idx ON ONLY my_events (type, occurred_at) INCLUDE (issue_id);", stmts[0])
+	assert.Equal(t, "CREATE TABLE IF NOT EXISTS my_events_hourly (hour TIMESTAMPTZ NOT NULL, type TEXT NOT NULL, reason TEXT NOT NULL, channel_id TEXT NOT NULL, client TEXT NOT NULL, count BIGINT NOT NULL);", stmts[1])
+	assert.Equal(t, "CREATE INDEX IF NOT EXISTS my_events_hourly_type_idx ON my_events_hourly (type, hour);", stmts[2])
+	assert.Equal(t, "CREATE INDEX IF NOT EXISTS my_events_hourly_chan_idx ON my_events_hourly (channel_id, type, hour);", stmts[3])
+	assert.Equal(t, "CREATE INDEX IF NOT EXISTS my_events_hourly_hour_idx ON my_events_hourly (hour);", stmts[4])
+	assert.Equal(t, "CREATE TABLE IF NOT EXISTS my_events_hourly_state (id SMALLINT PRIMARY KEY CHECK (id = 1), covered_from TIMESTAMPTZ NOT NULL, covered_to TIMESTAMPTZ NOT NULL);", stmts[5])
+	assert.Contains(t, stmts[6], "WHERE c.oid = 'my_events'::regclass AND a.privilege_type = 'SELECT'")
+	assert.Contains(t, stmts[6], "GRANT SELECT ON my_events_hourly, my_events_hourly_state TO %s")
+
+	// Every name derived from the longest allowed table name fits in PostgreSQL's identifier limit.
+	o.insightsEventsTable = strings.Repeat("t", maxInsightsTableNameLen)
+	partition := o.insightsPartitionName(time.Now())
+
+	for _, name := range []string{
+		o.insightsTypeIndex(), o.insightsHourlyStateTable(), o.insightsHourlyTable() + "_type_idx", o.insightsHourlyTable() + "_chan_idx", partition + "_type_idx",
+	} {
+		assert.LessOrEqual(t, len(name), 63, name)
+	}
 }
 
 func TestMigrations_VersionsAreSequential(t *testing.T) {
@@ -214,6 +246,8 @@ func TestInsightsDefaults(t *testing.T) {
 	assert.Equal(t, int32(2), o.insightsPoolMaxConnections)
 	assert.Equal(t, 5*time.Second, o.insightsStatementTimeout)
 	assert.Equal(t, 15*time.Second, o.insightsReadStatementTimeout)
+	assert.Equal(t, time.Minute, o.insightsRollupFirstDelay)
+	assert.Equal(t, 5*time.Minute, o.insightsRollupInterval)
 	assert.WithinDuration(t, time.Now(), o.now(), time.Minute)
 }
 
