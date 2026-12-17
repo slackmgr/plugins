@@ -7,7 +7,10 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/slackmgr/types"
 )
 
 // validIdentifier matches valid PostgreSQL unquoted identifiers.
@@ -136,6 +139,45 @@ func (o *options) insightsHourlyStateTable() string {
 // insightsTypeIndex returns the name of the (type, occurred_at) index on the partitioned insights events table.
 func (o *options) insightsTypeIndex() string {
 	return o.insightsEventsTable + "_type_time_idx"
+}
+
+// insightsIssueIndex returns the name of the covering index of the issue lifecycle events (see
+// [insightsIssueIndexTypes]) on the partitioned insights events table.
+func (o *options) insightsIssueIndex() string {
+	return o.insightsEventsTable + "_issue_events_idx"
+}
+
+// insightsPartitionIndex is an index of the partitioned insights events table that the maintenance goroutine builds
+// on the partitions that existed before the migration that added it (see ensureInsightsPartitionIndexes).
+type insightsPartitionIndex struct {
+	parent     string // name of the index on the parent table
+	suffix     string // suffix of the partition index name (<partition>_<suffix>)
+	definition string // columns and predicate, after "ON <partition>"
+}
+
+// insightsIssueIndexTypes are the low-volume issue lifecycle event types covered by the issue index. issue.updated
+// is excluded: it is recorded for every alert of an issue.
+func insightsIssueIndexTypes() []types.InsightsEventType {
+	return []types.InsightsEventType{
+		types.InsightsEventIssueCreated, types.InsightsEventIssueResolved, types.InsightsEventIssueReopened,
+		types.InsightsEventIssueArchived, types.InsightsEventIssueEscalated, types.InsightsEventIssueMoved,
+	}
+}
+
+// insightsPartitionIndexes returns the indexes built per partition, in build order.
+func (o *options) insightsPartitionIndexes() []insightsPartitionIndex {
+	quoted := make([]string, 0, len(insightsIssueIndexTypes()))
+	for _, t := range insightsIssueIndexTypes() {
+		quoted = append(quoted, "'"+string(t)+"'") // Constants without quotes, safe to interpolate
+	}
+
+	return []insightsPartitionIndex{
+		{parent: o.insightsTypeIndex(), suffix: "type_idx", definition: "(type, occurred_at) INCLUDE (issue_id)"},
+		{
+			parent: o.insightsIssueIndex(), suffix: "issue_idx",
+			definition: "(type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason) WHERE type IN (" + strings.Join(quoted, ", ") + ")",
+		},
+	}
 }
 
 func WithHost(host string) Option {
@@ -512,7 +554,7 @@ func (o *options) migrations() []migration {
 				// Index for queries by event type across channels. It is created on the parent only, which is instant
 				// and locks no partition, so it starts out invalid. New partitions get it automatically; the writer
 				// client builds it on the existing partitions one at a time and attaches them (see
-				// ensureInsightsTypeIndexes). issue_id is included for index-only distinct issue counts.
+				// ensureInsightsPartitionIndexes). issue_id is included for index-only distinct issue counts.
 				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON ONLY %s (type, occurred_at) INCLUDE (issue_id);`, o.insightsTypeIndex(), o.insightsEventsTable),
 				// Hourly event counts, maintained by the writer client (see rollupInsights). The state table holds
 				// the time range [covered_from, covered_to) that the counts cover.
@@ -530,6 +572,16 @@ BEGIN
 		EXECUTE format('GRANT SELECT ON %[2]s, %[3]s TO %%s', CASE WHEN g = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(g)) END);
 	END LOOP;
 END $$;`, o.insightsEventsTable, o.insightsHourlyTable(), o.insightsHourlyStateTable()),
+			},
+		},
+		{
+			version: 7,
+			stmts: []string{
+				// Covering index of the low-volume issue lifecycle events, for index-only breakdowns of them (e.g. by
+				// route key, or by issue for reopen counts). Every included column has a bounded length, so that an
+				// index entry never exceeds the btree limit (attrs is not included for that reason). Like the type
+				// index, it is created on the parent only and built on the existing partitions by the writer client.
+				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON ONLY %s %s;`, o.insightsIssueIndex(), o.insightsEventsTable, o.insightsPartitionIndexes()[1].definition),
 			},
 		},
 	}

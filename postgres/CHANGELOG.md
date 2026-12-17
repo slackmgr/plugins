@@ -13,6 +13,13 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+### Added
+- Insights: schema migration 7 adds a covering index of the low-volume issue lifecycle events (`issue.created`, `issue.resolved`, `issue.reopened`, `issue.archived`, `issue.escalated`, `issue.moved`): `(type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason)`. Counts of these events by route key or by issue (e.g. `insights.Service.Breakdown` of new issues by route key, and `insights.Service.Flapping`) read only the index instead of about one table page per event. Like the type index of migration 6, it is created on the parent table only and built on the existing partitions by the maintenance goroutine
+
+### Changed
+- Insights: the insights pools (writer client and `InsightsReader`) set `plan_cache_mode=force_custom_plan`, so that queries with bound event types can use the partial issue index
+- Insights: the maintenance goroutine builds both partition indexes (migrations 6 and 7); its log and error messages name the index
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

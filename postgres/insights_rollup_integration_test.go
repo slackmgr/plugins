@@ -130,9 +130,9 @@ func TestInsightsRollupIntegration(t *testing.T) {
 	assert.Equal(t, int64(len(events)+1), count(queries["total"])[0].Count)
 }
 
-// TestInsightsTypeIndexMigrationIntegration verifies migration 6 on a version 5 events table with existing
-// partitions: the type index is built on them by the rollup run, and roles that can read the events can read the
-// hourly counts.
+// TestInsightsTypeIndexMigrationIntegration verifies migrations 6 and 7 on a version 5 events table with existing
+// partitions: the type and issue indexes are built on them by the rollup run, and roles that can read the events can
+// read the hourly counts.
 func TestInsightsTypeIndexMigrationIntegration(t *testing.T) {
 	ctx := context.Background()
 	admin := adminPool(t)
@@ -175,11 +175,13 @@ func TestInsightsTypeIndexMigrationIntegration(t *testing.T) {
 	_, err = admin.Exec(ctx, "GRANT SELECT ON "+table+" TO "+role)
 	require.NoError(t, err)
 
-	// Migration 6, twice to verify that it is idempotent.
+	// Migrations 6 and 7, twice to verify that they are idempotent.
 	for range 2 {
-		for _, stmt := range postgres.ExportMigrationStatements(6, opts...) {
-			_, err = admin.Exec(ctx, stmt)
-			require.NoError(t, err)
+		for _, version := range []int{6, 7} {
+			for _, stmt := range postgres.ExportMigrationStatements(version, opts...) {
+				_, err = admin.Exec(ctx, stmt)
+				require.NoError(t, err)
+			}
 		}
 	}
 
@@ -189,14 +191,21 @@ func TestInsightsTypeIndexMigrationIntegration(t *testing.T) {
 		assert.True(t, ok, "the reader role can read %s", rel)
 	}
 
-	valid := func() bool {
-		var v bool
-		require.NoError(t, admin.QueryRow(ctx, "SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", table+"_type_time_idx").Scan(&v))
+	parents := []string{table + "_type_time_idx", table + "_issue_events_idx"}
 
-		return v
+	valid := func() bool {
+		all := true
+
+		for _, parent := range parents {
+			var v bool
+			require.NoError(t, admin.QueryRow(ctx, "SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", parent).Scan(&v))
+			all = all && v
+		}
+
+		return all
 	}
 
-	assert.False(t, valid(), "the parent index is invalid until it is built on all partitions")
+	assert.False(t, valid(), "the parent indexes are invalid until they are built on all partitions")
 
 	// A partition created after the migration gets the index right away.
 	tomorrow := today.AddDate(0, 0, 1)
@@ -209,11 +218,13 @@ func TestInsightsTypeIndexMigrationIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = upgraded.Close(ctx) })
 
 	require.NoError(t, upgraded.RunInsightsRollup(ctx))
-	assert.True(t, valid(), "the parent index is valid once built on all partitions")
+	assert.True(t, valid(), "the parent indexes are valid once built on all partitions")
 
-	var indexed int
-	require.NoError(t, admin.QueryRow(ctx, "SELECT COUNT(*) FROM pg_inherits WHERE inhparent = $1::regclass", table+"_type_time_idx").Scan(&indexed))
-	assert.Equal(t, 3, indexed)
+	for _, parent := range parents {
+		var indexed int
+		require.NoError(t, admin.QueryRow(ctx, "SELECT COUNT(*) FROM pg_inherits WHERE inhparent = $1::regclass", parent).Scan(&indexed))
+		assert.Equal(t, 3, indexed, parent)
+	}
 
 	// The rollup run counted the existing events.
 	var counted int
@@ -222,4 +233,14 @@ func TestInsightsTypeIndexMigrationIntegration(t *testing.T) {
 
 	// A second run finds nothing to build.
 	require.NoError(t, upgraded.RunInsightsRollup(ctx))
+}
+
+// TestInsightsPlanCacheModeIntegration verifies that the insights pools always plan with the parameter values, so
+// that the partial issue index is used for queries with a bound event type.
+func TestInsightsPlanCacheModeIntegration(t *testing.T) {
+	ctx := context.Background()
+
+	var mode string
+	require.NoError(t, newIntegrationInsightsReader(t).QueryRowOnReaderPool(ctx, "SHOW plan_cache_mode", &mode))
+	assert.Equal(t, "force_custom_plan", mode)
 }

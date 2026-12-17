@@ -20,6 +20,11 @@ import (
 // introduced the insights events table, and version 5 added the client column.
 const insightsMinSchemaVersion = 5
 
+// insightsPlanCacheMode is the plan_cache_mode of the insights pools. Queries bind the event types as parameters,
+// and a generic (cached) plan cannot use the partial issue index (migration 7), because the planner cannot prove
+// that a parameter matches its predicate. Custom plans always see the values, at a small planning cost.
+const insightsPlanCacheMode = "force_custom_plan"
+
 var errInvalidInsightsCursor = errors.New("invalid cursor")
 
 var (
@@ -67,8 +72,8 @@ func NewInsightsReader(logger types.Logger, opts ...Option) *InsightsReader {
 	return r
 }
 
-// Connect validates the options and opens a single connection pool with default_transaction_read_only=on and
-// the read statement timeout. It does not touch the schema; use [InsightsReader.CheckSchema] for that.
+// Connect validates the options and opens a single connection pool with default_transaction_read_only=on,
+// plan_cache_mode=force_custom_plan (see [insightsPlanCacheMode]) and the read statement timeout. It does not touch the schema; use [InsightsReader.CheckSchema] for that.
 func (r *InsightsReader) Connect(ctx context.Context) error {
 	if r.conn != nil {
 		r.conn.Close()
@@ -81,6 +86,7 @@ func (r *InsightsReader) Connect(ctx context.Context) error {
 
 	conn, err := openInsightsPool(ctx, r.opts, map[string]string{
 		"default_transaction_read_only": "on",
+		"plan_cache_mode":               insightsPlanCacheMode,
 		"statement_timeout":             strconv.FormatInt(r.opts.insightsReadStatementTimeout.Milliseconds(), 10),
 		"application_name":              "slackmgr-insights-reader",
 	})

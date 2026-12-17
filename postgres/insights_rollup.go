@@ -52,23 +52,35 @@ func (c *Client) runInsightsRollup(ctx context.Context) error {
 		return errNotConnected
 	}
 
-	indexErr := c.ensureInsightsTypeIndexes(ctx)
+	indexErr := c.ensureInsightsPartitionIndexes(ctx)
 	rollupErr := c.rollupInsights(ctx)
 
 	return errors.Join(indexErr, rollupErr)
 }
 
-// ensureInsightsTypeIndexes builds the type index (see migration 6) on the partitions that do not have it yet, and
-// attaches it to the index of the parent table. Each partition is indexed in its own transaction, so a build locks
-// only that partition against writes, and only for its own duration. Only today's partition gets writes, so only
-// those are briefly delayed. Partitions created after migration 6 get the index automatically.
-func (c *Client) ensureInsightsTypeIndexes(ctx context.Context) error {
-	missing, err := c.partitionsWithoutTypeIndex(ctx)
+// ensureInsightsPartitionIndexes builds the indexes that migrations created on the parent table only (the type index
+// of migration 6 and the issue index of migration 7) on the partitions that do not have them yet, and attaches them
+// to the parent index. Each partition is indexed in its own transaction, so a build locks only that partition against
+// writes, and only for its own duration. Only today's partition gets writes, so only those are briefly delayed.
+// Partitions created after a migration get its index automatically.
+func (c *Client) ensureInsightsPartitionIndexes(ctx context.Context) error {
+	started := time.Now()
+
+	for _, index := range c.opts.insightsPartitionIndexes() {
+		if err := c.ensureInsightsPartitionIndex(ctx, index, started); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (c *Client) ensureInsightsPartitionIndex(ctx context.Context, index insightsPartitionIndex, started time.Time) error {
+	missing, err := c.partitionsWithoutIndex(ctx, index.parent)
 	if err != nil {
 		return err
 	}
 
-	started := time.Now()
 	partitionRegex := insightsPartitionRegex(c.opts.insightsEventsTable)
 
 	for _, name := range missing {
@@ -80,11 +92,11 @@ func (c *Client) ensureInsightsTypeIndexes(ctx context.Context) error {
 			continue // Not a partition managed by us
 		}
 
-		if err := c.buildInsightsTypeIndex(ctx, name); err != nil {
+		if err := c.buildInsightsPartitionIndex(ctx, index, name); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == sqlStateLockNotAvailable {
 				// Busy with writes (today's partition). Retried in the next run.
-				c.logger.Infof("insights type index on %s skipped: partition busy", name)
+				c.logger.Infof("insights index %s on %s skipped: partition busy", index.parent, name)
 				continue
 			}
 
@@ -95,9 +107,8 @@ func (c *Client) ensureInsightsTypeIndexes(ctx context.Context) error {
 	return nil
 }
 
-// partitionsWithoutTypeIndex returns the partitions that have no index attached to the type index of the parent,
-// oldest first.
-func (c *Client) partitionsWithoutTypeIndex(ctx context.Context) ([]string, error) {
+// partitionsWithoutIndex returns the partitions that have no index attached to the parent index, oldest first.
+func (c *Client) partitionsWithoutIndex(ctx context.Context, parentIndex string) ([]string, error) {
 	tx, acquired, err := c.beginInsightsMaintenanceTx(ctx)
 	if err != nil || !acquired {
 		return nil, err
@@ -109,14 +120,14 @@ func (c *Client) partitionsWithoutTypeIndex(ctx context.Context) ([]string, erro
 		"SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = $1::regclass "+
 			"AND NOT EXISTS (SELECT 1 FROM pg_inherits ii JOIN pg_index x ON x.indexrelid = ii.inhrelid WHERE ii.inhparent = $2::regclass AND x.indrelid = c.oid) "+
 			"ORDER BY c.relname",
-		c.opts.insightsEventsTable, c.opts.insightsTypeIndex())
+		c.opts.insightsEventsTable, parentIndex)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list insights partitions without type index: %w", err)
+		return nil, fmt.Errorf("failed to list insights partitions without index %s: %w", parentIndex, err)
 	}
 
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, fmt.Errorf("failed to list insights partitions without type index: %w", err)
+		return nil, fmt.Errorf("failed to list insights partitions without index %s: %w", parentIndex, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -126,9 +137,9 @@ func (c *Client) partitionsWithoutTypeIndex(ctx context.Context) ([]string, erro
 	return names, nil
 }
 
-// buildInsightsTypeIndex builds the type index on one partition and attaches it to the parent index. Both
-// statements are idempotent. The partition name must match the partition regex (it is interpolated).
-func (c *Client) buildInsightsTypeIndex(ctx context.Context, partition string) error {
+// buildInsightsPartitionIndex builds the index on one partition and attaches it to the parent index. Both statements
+// are idempotent. The partition name must match the partition regex (it is interpolated).
+func (c *Client) buildInsightsPartitionIndex(ctx context.Context, index insightsPartitionIndex, partition string) error {
 	tx, acquired, err := c.beginInsightsMaintenanceTx(ctx)
 	if err != nil || !acquired {
 		return err
@@ -136,20 +147,20 @@ func (c *Client) buildInsightsTypeIndex(ctx context.Context, partition string) e
 
 	defer func() { _ = tx.Rollback(ctx) }() // No-op if committed
 
-	index := partition + "_type_idx"
+	name := partition + "_" + index.suffix
 
 	for _, stmt := range []string{
 		"SET LOCAL statement_timeout = '" + insightsRollupStatementTimeout + "'",
-		"CREATE INDEX IF NOT EXISTS " + index + " ON " + partition + " (type, occurred_at) INCLUDE (issue_id)",
-		"ALTER INDEX " + c.opts.insightsTypeIndex() + " ATTACH PARTITION " + index,
+		"CREATE INDEX IF NOT EXISTS " + name + " ON " + partition + " " + index.definition,
+		"ALTER INDEX " + index.parent + " ATTACH PARTITION " + name,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("failed to build insights type index on %s: %w", partition, err)
+			return fmt.Errorf("failed to build insights index %s on %s: %w", index.parent, partition, err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("failed to commit insights type index on %s: %w", partition, err)
+		return fmt.Errorf("failed to commit insights index %s on %s: %w", index.parent, partition, err)
 	}
 
 	return nil

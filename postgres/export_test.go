@@ -138,3 +138,8 @@ func SetRollupTiming(firstDelay, interval time.Duration) Option {
 		o.insightsRollupInterval = interval
 	}
 }
+
+// QueryRowOnReaderPool runs a single-row query on the reader pool.
+func (r *InsightsReader) QueryRowOnReaderPool(ctx context.Context, sql string, dest ...any) error {
+	return r.conn.QueryRow(ctx, sql).Scan(dest...)
+}

@@ -37,7 +37,10 @@ func expectLocked(mock pgxmock.PgxPoolIface) {
 	mock.ExpectExec(setLockSQL).WillReturnResult(pgxmock.NewResult("SET", 0))
 }
 
-func expectMissingIndexes(mock pgxmock.PgxPoolIface, names ...string) {
+const issueIndexDef = "(type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason) " +
+	"WHERE type IN ('issue.created', 'issue.resolved', 'issue.reopened', 'issue.archived', 'issue.escalated', 'issue.moved')"
+
+func expectMissing(mock pgxmock.PgxPoolIface, parent string, names ...string) {
 	expectLocked(mock)
 
 	rows := pgxmock.NewRows([]string{"relname"})
@@ -45,8 +48,24 @@ func expectMissingIndexes(mock pgxmock.PgxPoolIface, names ...string) {
 		rows.AddRow(n)
 	}
 
-	mock.ExpectQuery(missingIndexSQL).WithArgs("ins", "ins_type_time_idx").WillReturnRows(rows)
+	mock.ExpectQuery(missingIndexSQL).WithArgs("ins", parent).WillReturnRows(rows)
 	mock.ExpectCommit()
+}
+
+// expectMissingIndexes expects the listing of the partitions without the type index.
+func expectMissingIndexes(mock pgxmock.PgxPoolIface, names ...string) {
+	expectMissing(mock, "ins_type_time_idx", names...)
+}
+
+// expectMissingIssueIndexes expects the listing of the partitions without the issue index.
+func expectMissingIssueIndexes(mock pgxmock.PgxPoolIface, names ...string) {
+	expectMissing(mock, "ins_issue_events_idx", names...)
+}
+
+// expectNoMissingIndexes expects the listings of both partition indexes, with nothing to build.
+func expectNoMissingIndexes(mock pgxmock.PgxPoolIface) {
+	expectMissingIndexes(mock)
+	expectMissingIssueIndexes(mock)
 }
 
 func expectBuildIndex(mock pgxmock.PgxPoolIface, partition string) {
@@ -55,6 +74,15 @@ func expectBuildIndex(mock pgxmock.PgxPoolIface, partition string) {
 	mock.ExpectExec("CREATE INDEX IF NOT EXISTS " + partition + "_type_idx ON " + partition + " (type, occurred_at) INCLUDE (issue_id)").
 		WillReturnResult(pgxmock.NewResult("CREATE INDEX", 0))
 	mock.ExpectExec("ALTER INDEX ins_type_time_idx ATTACH PARTITION " + partition + "_type_idx").WillReturnResult(pgxmock.NewResult("ALTER INDEX", 0))
+	mock.ExpectCommit()
+}
+
+func expectBuildIssueIndex(mock pgxmock.PgxPoolIface, partition string) {
+	expectLocked(mock)
+	mock.ExpectExec(setStmtTimeout).WillReturnResult(pgxmock.NewResult("SET", 0))
+	mock.ExpectExec("CREATE INDEX IF NOT EXISTS " + partition + "_issue_idx ON " + partition + " " + issueIndexDef).
+		WillReturnResult(pgxmock.NewResult("CREATE INDEX", 0))
+	mock.ExpectExec("ALTER INDEX ins_issue_events_idx ATTACH PARTITION " + partition + "_issue_idx").WillReturnResult(pgxmock.NewResult("ALTER INDEX", 0))
 	mock.ExpectCommit()
 }
 
@@ -80,7 +108,7 @@ func TestRunInsightsRollup_NotConnected(t *testing.T) {
 	require.ErrorContains(t, client.RunInsightsRollup(context.Background()), "not connected")
 }
 
-func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
+func TestRunInsightsRollup_PartitionIndexes(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -92,6 +120,8 @@ func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
 		expectMissingIndexes(mock, "ins_p20260309", "not_ours", "ins_p20260310")
 		expectBuildIndex(mock, "ins_p20260309")
 		expectBuildIndex(mock, "ins_p20260310")
+		expectMissingIssueIndexes(mock, "ins_p20260309")
+		expectBuildIssueIndex(mock, "ins_p20260309")
 		expectState(mock, rollupRetentionStart, rollupEnd)
 		expectChunk(mock, rollupEnd.Add(-2*time.Hour), rollupEnd)
 
@@ -110,6 +140,7 @@ func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
 			WillReturnError(&pgconn.PgError{Code: "55P03", Message: "lock timeout"})
 		mock.ExpectRollback()
 		expectBuildIndex(mock, "ins_p20260311")
+		expectMissingIssueIndexes(mock)
 		expectState(mock, rollupRetentionStart, rollupEnd)
 		expectChunk(mock, rollupEnd.Add(-2*time.Hour), rollupEnd)
 
@@ -131,7 +162,7 @@ func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
 		expectChunk(mock, rollupEnd.Add(-2*time.Hour), rollupEnd)
 
 		err := client.RunInsightsRollup(ctx)
-		require.ErrorContains(t, err, "failed to build insights type index on ins_p20260310: disk full")
+		require.ErrorContains(t, err, "failed to build insights index ins_type_time_idx on ins_p20260310: disk full")
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 
@@ -145,7 +176,7 @@ func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
 		expectState(mock, rollupRetentionStart, rollupEnd)
 		expectChunk(mock, rollupEnd.Add(-2*time.Hour), rollupEnd)
 
-		require.ErrorContains(t, client.RunInsightsRollup(ctx), "failed to list insights partitions without type index: no such index")
+		require.ErrorContains(t, client.RunInsightsRollup(ctx), "failed to list insights partitions without index ins_type_time_idx: no such index")
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 
@@ -153,10 +184,11 @@ func TestRunInsightsRollup_TypeIndexes(t *testing.T) {
 		t.Parallel()
 
 		client, mock := newInsightsClient(t)
-		expectLock(mock, false)
-		mock.ExpectCommit()
-		expectLock(mock, false)
-		mock.ExpectCommit()
+
+		for range 3 { // two index listings and the rollup state
+			expectLock(mock, false)
+			mock.ExpectCommit()
+		}
 
 		require.NoError(t, client.RunInsightsRollup(ctx))
 		require.NoError(t, mock.ExpectationsWereMet())
@@ -172,7 +204,7 @@ func TestRunInsightsRollup_HourlyCounts(t *testing.T) {
 		t.Parallel()
 
 		client, mock := newInsightsClient(t)
-		expectMissingIndexes(mock)
+		expectNoMissingIndexes(mock)
 		expectLocked(mock)
 		mock.ExpectQuery(stateSQL).WillReturnRows(pgxmock.NewRows([]string{"covered_from", "covered_to"}))
 		mock.ExpectExec("INSERT INTO ins_hourly_state (id, covered_from, covered_to) VALUES (1, $1, $2)").
@@ -196,7 +228,7 @@ func TestRunInsightsRollup_HourlyCounts(t *testing.T) {
 		t.Parallel()
 
 		client, mock := newInsightsClient(t)
-		expectMissingIndexes(mock)
+		expectNoMissingIndexes(mock)
 		expectState(mock, rollupRetentionStart, rollupEnd.Add(-time.Hour))
 		expectChunk(mock, rollupEnd.Add(-3*time.Hour), rollupEnd)
 
@@ -208,7 +240,7 @@ func TestRunInsightsRollup_HourlyCounts(t *testing.T) {
 		t.Parallel()
 
 		client, mock := newInsightsClient(t)
-		expectMissingIndexes(mock)
+		expectNoMissingIndexes(mock)
 		expectLocked(mock)
 		mock.ExpectQuery(stateSQL).WillReturnRows(pgxmock.NewRows([]string{"covered_from", "covered_to"}).AddRow(rollupRetentionStart.AddDate(0, 0, -2), rollupRetentionStart.AddDate(0, 0, -1)))
 		mock.ExpectExec("DELETE FROM ins_hourly WHERE hour < $1").WithArgs(rollupRetentionStart).WillReturnResult(pgxmock.NewResult("DELETE", 10))
@@ -286,7 +318,7 @@ func TestRunInsightsRollup_HourlyCounts(t *testing.T) {
 				t.Parallel()
 
 				client, mock := newInsightsClient(t)
-				expectMissingIndexes(mock)
+				expectNoMissingIndexes(mock)
 				tt.expect(mock)
 
 				require.ErrorContains(t, client.RunInsightsRollup(ctx), tt.wantErr)
@@ -299,7 +331,7 @@ func TestRunInsightsRollup_HourlyCounts(t *testing.T) {
 		t.Parallel()
 
 		client, mock := newInsightsClient(t)
-		expectMissingIndexes(mock)
+		expectNoMissingIndexes(mock)
 		expectState(mock, rollupRetentionStart, rollupEnd.Add(-12*time.Hour))
 		expectLock(mock, false)
 		mock.ExpectCommit()
@@ -335,7 +367,7 @@ func TestInit_InsightsRollupGoroutine(t *testing.T) {
 	insights.ExpectCommit()
 
 	// The first rollup run, shortly after Init.
-	expectMissingIndexes(insights)
+	expectNoMissingIndexes(insights)
 	expectState(insights, rollupRetentionStart, rollupEnd)
 	expectChunk(insights, rollupEnd.Add(-2*time.Hour), rollupEnd)
 

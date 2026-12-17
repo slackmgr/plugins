@@ -163,6 +163,7 @@ func (c *Client) connectInsights(ctx context.Context) (*pgxpool.Pool, error) {
 		"statement_timeout":  strconv.FormatInt(c.opts.insightsStatementTimeout.Milliseconds(), 10),
 		"lock_timeout":       "1000",
 		"synchronous_commit": "off",
+		"plan_cache_mode":    insightsPlanCacheMode, // the client's reader uses this pool
 		"application_name":   "slackmgr-insights",
 	})
 	if err != nil {

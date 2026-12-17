@@ -194,7 +194,7 @@ client := postgres.New(logger,
 
 With `WithInsightsEnabled`:
 
-- `Connect` opens a second, small pool (default 2 connections) used only for insights, with `statement_timeout` (default 5s), `lock_timeout=1s`, `synchronous_commit=off` and `application_name=slackmgr-insights`. The main pool is never used for insights.
+- `Connect` opens a second, small pool (default 2 connections) used only for insights, with `statement_timeout` (default 5s), `lock_timeout=1s`, `synchronous_commit=off`, `plan_cache_mode=force_custom_plan` and `application_name=slackmgr-insights`. The main pool is never used for insights.
 - `InsightsSink()` returns a `types.InsightsSink` (the client implements `types.InsightsSinkProvider`). `WriteInsightsEvents` writes a batch with a single `COPY`, outside any issue or alert transaction. Events are best-effort: an error loses the batch.
 - `InsightsReader()` returns a `types.InsightsReader` over the insights pool (the client implements `types.InsightsReaderProvider`). Both return `nil` when insights is disabled.
 
@@ -227,9 +227,10 @@ The events table has these indexes (each partition gets its own copy):
 
 - `(channel_id, type, occurred_at)` — queries for channels, and the latest events of a channel
 - `(type, occurred_at) INCLUDE (issue_id)` — queries for event types across all channels, and index-only distinct issue counts (migration 6)
+- `(type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason)`, only for the low-volume issue lifecycle events (`issue.created`, `issue.resolved`, `issue.reopened`, `issue.archived`, `issue.escalated`, `issue.moved`) — index-only counts of them, e.g. new issues by route key, or reopens by issue (migration 7). These events are spread thinly over the table, so reading them from the table costs about one page per event. Every included column has a bounded length, so an index entry stays below the btree size limit; `attrs` is not included for that reason, so value stats (e.g. issue lifecycle durations) still read the table
 - `(client, occurred_at)`, `(issue_id, occurred_at)` and a BRIN index on `occurred_at`
 
-Migration 6 creates the type index on the parent table only (`CREATE INDEX ... ON ONLY`), which is instant and locks no partition. Partitions created afterwards get it automatically. The maintenance goroutine builds it on the existing partitions one at a time, each in its own short transaction, and attaches it to the parent index (which becomes valid when all partitions have it). Only the partition being indexed is locked against writes, and only today's partition gets writes, so insights writes are delayed at most for the time it takes to index today's events. If today's partition is busy (`lock_timeout`), it is retried in the next run.
+Migrations 6 and 7 create their indexes on the parent table only (`CREATE INDEX ... ON ONLY`), which is instant and locks no partition. Partitions created afterwards get them automatically. The maintenance goroutine builds them on the existing partitions one at a time, each in its own short transaction, and attaches them to the parent index (which becomes valid when all partitions have it). Only the partition being indexed is locked against writes, and only today's partition gets writes, so insights writes are delayed at most for the time it takes to index today's events. If today's partition is busy (`lock_timeout`), it is retried in the next run.
 
 ### Hourly counts
 
@@ -267,7 +268,7 @@ rows, err := reader.CountInsightsEvents(ctx, &types.InsightsCountQuery{...})
 
 `NewInsightsReader` accepts the same options as `New`; the connection options, table names (`WithIssuesTable`, `WithSchemaMigrationsTable`, `WithInsightsEventsTable`), `WithInsightsPoolMaxConnections` and `WithInsightsReadStatementTimeout` (default 15s) are used. It:
 
-- opens a single pool with `default_transaction_read_only=on` (writes are rejected by the server),
+- opens a single pool with `default_transaction_read_only=on` (writes are rejected by the server) and `plan_cache_mode=force_custom_plan` (see [Queries](#queries)),
 - never runs migrations or DDL and never starts goroutines,
 - provides `CheckSchema`, which reads `MAX(version)` from the migrations table and fails if it is below 5 ("run Init with a privileged user first"). Version 5 added the `client` column that the reader queries, so upgrade the writer (which runs the migrations in `Init`) before the reader.
 
@@ -289,7 +290,13 @@ Migration 5 runs `ALTER TABLE <table> ADD COLUMN IF NOT EXISTS client TEXT NOT N
 
 Migration 6 creates the type index on the events table (parent only, see [Indexes](#indexes)), the hourly count tables with their indexes, and grants `SELECT` on them to the roles that can read the events table. It takes no lock on the partitions and does not block insights writes. The maintenance goroutine then builds the partition indexes and counts the existing events, starting one minute after `Init`.
 
+### Migration 7 (issue index)
+
+Migration 7 creates the covering index of the issue lifecycle events on the parent table only (see [Indexes](#indexes)). It takes no lock on the partitions; the maintenance goroutine builds it on the existing partitions.
+
 ### Queries
+
+The insights pools (the writer client's and the reader's) set `plan_cache_mode=force_custom_plan`. Event types are bind parameters, and only a plan made with their values can use the partial issue index; a generic cached plan would read the table instead. Planning costs a few milliseconds per query.
 
 A filter list with one value is compared with `=` (rather than `= ANY`), so that the planner can use an ordered index scan. Distinct counts deduplicate with a hash aggregate before counting.
 

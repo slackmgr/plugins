@@ -202,7 +202,7 @@ func TestMigration6_InsightsTypeIndexAndRollups(t *testing.T) {
 	o.insightsEventsTable = "my_events"
 
 	migrations := o.migrations()
-	require.Len(t, migrations, 6)
+	require.GreaterOrEqual(t, len(migrations), 6)
 	require.Equal(t, 6, migrations[5].version)
 
 	stmts := migrations[5].stmts
@@ -221,10 +221,34 @@ func TestMigration6_InsightsTypeIndexAndRollups(t *testing.T) {
 	partition := o.insightsPartitionName(time.Now())
 
 	for _, name := range []string{
+		o.insightsIssueIndex(), partition + "_issue_idx",
 		o.insightsTypeIndex(), o.insightsHourlyStateTable(), o.insightsHourlyTable() + "_type_idx", o.insightsHourlyTable() + "_chan_idx", partition + "_type_idx",
 	} {
 		assert.LessOrEqual(t, len(name), 63, name)
 	}
+}
+
+func TestMigration7_InsightsIssueIndex(t *testing.T) {
+	t.Parallel()
+
+	o := newOptions()
+	o.insightsEventsTable = "my_events"
+
+	migrations := o.migrations()
+	require.Len(t, migrations, 7)
+	require.Equal(t, 7, migrations[6].version)
+	assert.Equal(t, []string{
+		"CREATE INDEX IF NOT EXISTS my_events_issue_events_idx ON ONLY my_events (type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason) " +
+			"WHERE type IN ('issue.created', 'issue.resolved', 'issue.reopened', 'issue.archived', 'issue.escalated', 'issue.moved');",
+	}, migrations[6].stmts)
+
+	// Each partition index is built with the definition of its parent index.
+	indexes := o.insightsPartitionIndexes()
+	require.Len(t, indexes, 2)
+	assert.Equal(t, insightsPartitionIndex{parent: "my_events_type_time_idx", suffix: "type_idx", definition: "(type, occurred_at) INCLUDE (issue_id)"}, indexes[0])
+	assert.Equal(t, "my_events_issue_events_idx", indexes[1].parent)
+	assert.Contains(t, migrations[6].stmts[0], indexes[1].definition)
+	assert.Contains(t, migrations[5].stmts[0], indexes[0].definition)
 }
 
 func TestMigrations_VersionsAreSequential(t *testing.T) {
