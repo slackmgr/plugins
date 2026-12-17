@@ -13,6 +13,8 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-17
+
 ### Added
 - Insights: schema migration 7 adds a covering index of the low-volume issue lifecycle events (`issue.created`, `issue.resolved`, `issue.reopened`, `issue.archived`, `issue.escalated`, `issue.moved`): `(type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason)`. Counts of these events by route key or by issue (e.g. `insights.Service.Breakdown` of new issues by route key, and `insights.Service.Flapping`) read only the index instead of about one table page per event. Like the type index of migration 6, it is created on the parent table only and built on the existing partitions by the maintenance goroutine
 
@@ -185,7 +187,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-postgres-plugin` to `github.com/slackmgr/plugins/postgres`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.9.0...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.10.0...HEAD
+[0.10.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.9.0...postgres/v0.10.0
 [0.9.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.3...postgres/v0.9.0
 [0.8.3]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.2...postgres/v0.8.3
 [0.8.2]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.1...postgres/v0.8.2
