@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	postgres "github.com/slackmgr/plugins/postgres"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -432,7 +433,7 @@ func TestConnectionString(t *testing.T) {
 				postgres.WithDatabase("testdb"),
 				postgres.WithSSLMode(postgres.SSLModeDisable),
 			},
-			want: "postgres://testuser:p%40ss%3Aword%2Fwith%26special%3Dchars@localhost:5432/testdb?sslmode=disable",
+			want: "postgres://testuser:p%40ss%3Aword%2Fwith&special=chars@localhost:5432/testdb?sslmode=disable",
 		},
 		{
 			name: "connection with CA cert",
@@ -480,6 +481,39 @@ func TestConnectionString(t *testing.T) {
 			got := postgres.ExportConnectionString(tt.opts...)
 			assert.Equal(t, tt.want, got)
 		})
+	}
+}
+
+// TestConnectionString_CredentialsRoundTrip verifies that pgx reads back the exact user and password.
+func TestConnectionString_CredentialsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"simple", "with space", "a+b", "100%", "%20", "p@ss:w/rd?x=1&y#z", "æøå", `quote"'\\`} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+
+			config, err := pgxpool.ParseConfig(postgres.ExportConnectionString(
+				postgres.WithUser(value), postgres.WithPassword(value), postgres.WithDatabase("testdb"),
+			))
+
+			require.NoError(t, err)
+			assert.Equal(t, value, config.ConnConfig.User)
+			assert.Equal(t, value, config.ConnConfig.Password)
+		})
+	}
+}
+
+func TestStatementTimeoutValidation(t *testing.T) {
+	t.Parallel()
+
+	required := []postgres.Option{postgres.WithUser("u"), postgres.WithDatabase("d")}
+
+	for _, d := range []time.Duration{0, time.Millisecond, time.Minute} {
+		require.NoError(t, postgres.ExportValidate(append(required, postgres.WithStatementTimeout(d))...), d)
+	}
+
+	for _, d := range []time.Duration{-time.Second, time.Microsecond} {
+		require.ErrorContains(t, postgres.ExportValidate(append(required, postgres.WithStatementTimeout(d))...), "statement timeout", d)
 	}
 }
 

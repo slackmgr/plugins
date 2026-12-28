@@ -18,9 +18,16 @@ import (
 var validIdentifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 const (
-	IssueModelVersion                  = 2
-	AlertModelVersion                  = 2
-	MoveMappingModelVersion            = 2
+	// IssueModelVersion is the value stored in the version column of every issue row.
+	IssueModelVersion = 2
+
+	// AlertModelVersion is the value stored in the version column of every alert row.
+	AlertModelVersion = 2
+
+	// MoveMappingModelVersion is the value stored in the version column of every move mapping row.
+	MoveMappingModelVersion = 2
+
+	// ChannelProcessingStateModelVersion is the value stored in the version column of every channel processing state row.
 	ChannelProcessingStateModelVersion = 2
 
 	// InsightsEventModelVersion is the value stored in the version column of every insights event row.
@@ -39,6 +46,7 @@ const (
 // SSLMode represents PostgreSQL SSL connection modes.
 type SSLMode string
 
+// The supported SSL modes. See [WithSSLMode].
 const (
 	SSLModeDisable    SSLMode = "disable"     // No SSL
 	SSLModeAllow      SSLMode = "allow"       // Try non-SSL first, then SSL
@@ -48,7 +56,7 @@ const (
 	SSLModeVerifyFull SSLMode = "verify-full" // SSL with CA and hostname verification
 )
 
-// Option is a functional option for configuring a Client.
+// Option is a functional option for configuring a [Client] or an [InsightsReader].
 type Option func(*options)
 
 type options struct {
@@ -73,6 +81,7 @@ type options struct {
 	moveMappingsTable               string
 	channelProcessingStateTable     string
 	schemaMigrationsTable           string
+	statementTimeout                time.Duration // statement_timeout of the main pool, zero means the server default
 	alertsTimeToLive                time.Duration
 	issuesTimeToLive                time.Duration
 	ttlCleanupInterval              *time.Duration
@@ -110,6 +119,7 @@ func newOptions() *options {
 		moveMappingsTable:           "move_mappings",
 		channelProcessingStateTable: "channel_processing_state",
 		schemaMigrationsTable:       "schema_migrations",
+		statementTimeout:            30 * time.Second,
 		alertsTimeToLive:            30 * 24 * time.Hour,
 		issuesTimeToLive:            180 * 24 * time.Hour,
 		ttlCleanupInterval:          &defaultCleanupInterval,
@@ -180,26 +190,32 @@ func (o *options) insightsPartitionIndexes() []insightsPartitionIndex {
 	}
 }
 
+// WithHost sets the database host. Defaults to "localhost".
 func WithHost(host string) Option {
 	return func(o *options) { o.host = host }
 }
 
+// WithPort sets the database port. Defaults to 5432.
 func WithPort(port int) Option {
 	return func(o *options) { o.port = port }
 }
 
+// WithUser sets the database user. It is required.
 func WithUser(user string) Option {
 	return func(o *options) { o.user = user }
 }
 
+// WithPassword sets the database password. Defaults to no password.
 func WithPassword(password string) Option {
 	return func(o *options) { o.password = password }
 }
 
+// WithDatabase sets the database name. It is required.
 func WithDatabase(database string) Option {
 	return func(o *options) { o.database = database }
 }
 
+// WithSSLMode sets the SSL mode of the connections. Defaults to [SSLModePrefer].
 func WithSSLMode(mode SSLMode) Option {
 	return func(o *options) { o.sslMode = mode }
 }
@@ -223,46 +239,62 @@ func WithSSLKey(path string) Option {
 	return func(o *options) { o.sslKey = path }
 }
 
+// WithPoolMaxConnections sets the maximum number of connections in the main pool. Defaults to the pgx default.
 func WithPoolMaxConnections(n int32) Option {
 	return func(o *options) { o.poolMaxConnections = &n }
 }
 
+// WithPoolMinConnections sets the minimum number of connections in the main pool. Defaults to the pgx default.
 func WithPoolMinConnections(n int32) Option {
 	return func(o *options) { o.poolMinConnections = &n }
 }
 
+// WithPoolMinIdleConnections sets the minimum number of idle connections in the main pool. Defaults to the pgx default.
 func WithPoolMinIdleConnections(n int32) Option {
 	return func(o *options) { o.poolMinIdleConnections = &n }
 }
 
+// WithPoolMaxConnectionLifetime sets how long a connection in the main pool is used before it is replaced. Defaults to
+// the pgx default.
 func WithPoolMaxConnectionLifetime(d time.Duration) Option {
 	return func(o *options) { o.poolMaxConnectionLifetime = &d }
 }
 
+// WithPoolMaxConnectionIdleTime sets how long a connection in the main pool can be idle before it is closed. Defaults to
+// the pgx default.
 func WithPoolMaxConnectionIdleTime(d time.Duration) Option {
 	return func(o *options) { o.poolMaxConnectionIdleTime = &d }
 }
 
+// WithPoolHealthCheckPeriod sets the interval between health checks of idle connections in the main pool. Defaults to the
+// pgx default.
 func WithPoolHealthCheckPeriod(d time.Duration) Option {
 	return func(o *options) { o.poolHealthCheckPeriod = &d }
 }
 
+// WithPoolMaxConnectionLifetimeJitter sets the maximum random time added to the connection lifetime (see
+// [WithPoolMaxConnectionLifetime]), so that connections are not all replaced at once. Defaults to the pgx default.
 func WithPoolMaxConnectionLifetimeJitter(d time.Duration) Option {
 	return func(o *options) { o.poolMaxConnectionLifetimeJitter = &d }
 }
 
+// WithIssuesTable sets the name of the issues table. Defaults to "issues".
 func WithIssuesTable(name string) Option {
 	return func(o *options) { o.issuesTable = name }
 }
 
+// WithAlertsTable sets the name of the alerts table. Defaults to "alerts".
 func WithAlertsTable(name string) Option {
 	return func(o *options) { o.alertsTable = name }
 }
 
+// WithMoveMappingsTable sets the name of the move mappings table. Defaults to "move_mappings".
 func WithMoveMappingsTable(name string) Option {
 	return func(o *options) { o.moveMappingsTable = name }
 }
 
+// WithChannelProcessingStateTable sets the name of the channel processing state table. Defaults to
+// "channel_processing_state".
 func WithChannelProcessingStateTable(name string) Option {
 	return func(o *options) { o.channelProcessingStateTable = name }
 }
@@ -271,6 +303,15 @@ func WithChannelProcessingStateTable(name string) Option {
 // schema migrations. Defaults to "schema_migrations".
 func WithSchemaMigrationsTable(name string) Option {
 	return func(o *options) { o.schemaMigrationsTable = name }
+}
+
+// WithStatementTimeout sets the statement_timeout of the main pool, i.e. how long the server runs a statement before it
+// is cancelled. Defaults to 30 seconds. Zero leaves the timeout at the server default. The duration cannot be negative.
+//
+// Schema migrations are not limited by it. The insights pools have their own timeouts (see
+// [WithInsightsStatementTimeout] and [WithInsightsReadStatementTimeout]).
+func WithStatementTimeout(d time.Duration) Option {
+	return func(o *options) { o.statementTimeout = d }
 }
 
 // WithAlertsTimeToLive sets the TTL applied to alert records. The default is
@@ -420,6 +461,11 @@ func (o *options) validate() error {
 		return errors.New("insights read statement timeout must be greater than zero")
 	}
 
+	// A shorter timeout would be rounded down to zero milliseconds, which disables it.
+	if o.statementTimeout != 0 && o.statementTimeout < time.Millisecond {
+		return errors.New("statement timeout must be zero (server default) or at least one millisecond")
+	}
+
 	if o.alertsTimeToLive <= 0 {
 		return errors.New("alerts time to live must be greater than zero")
 	}
@@ -460,13 +506,13 @@ func (s SSLMode) isValid() bool {
 func (o *options) connectionString() string {
 	host := net.JoinHostPort(o.host, strconv.Itoa(o.port))
 
-	user := url.QueryEscape(o.user)
+	userInfo := url.User(o.user)
 
 	if o.password != "" {
-		user += ":" + url.QueryEscape(o.password)
+		userInfo = url.UserPassword(o.user, o.password)
 	}
 
-	dsn := fmt.Sprintf("postgres://%s@%s/%s?sslmode=%s", user, host, url.PathEscape(o.database), o.sslMode)
+	dsn := fmt.Sprintf("postgres://%s@%s/%s?sslmode=%s", userInfo, host, url.PathEscape(o.database), o.sslMode)
 
 	if o.sslRootCert != "" {
 		dsn += "&sslrootcert=" + url.QueryEscape(o.sslRootCert)
@@ -582,6 +628,17 @@ END $$;`, o.insightsEventsTable, o.insightsHourlyTable(), o.insightsHourlyStateT
 				// index entry never exceeds the btree limit (attrs is not included for that reason). Like the type
 				// index, it is created on the parent only and built on the existing partitions by the writer client.
 				fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON ONLY %s %s;`, o.insightsIssueIndex(), o.insightsEventsTable, o.insightsPartitionIndexes()[1].definition),
+			},
+		},
+		{
+			version: 8,
+			stmts: []string{
+				// Drop indexes that are redundant since migration 2: every query on these columns can use the unique
+				// indexes instead (open issues by channel and correlation ID, issues by Slack post ID, move mappings).
+				fmt.Sprintf(`DROP INDEX IF EXISTS %s_channel_correlation_idx;`, o.issuesTable),
+				fmt.Sprintf(`DROP INDEX IF EXISTS %s_channel_slack_post_idx;`, o.issuesTable),
+				fmt.Sprintf(`DROP INDEX IF EXISTS %s_is_open_idx;`, o.issuesTable),
+				fmt.Sprintf(`DROP INDEX IF EXISTS %s_channel_correlation_idx;`, o.moveMappingsTable),
 			},
 		},
 	}

@@ -10,7 +10,7 @@
 // to establish the connection pool, and then [Client.Init] to create the
 // database schema:
 //
-//	client := postgres.New(
+//	client := postgres.New(logger,
 //	    postgres.WithHost("localhost"),
 //	    postgres.WithPort(5432),
 //	    postgres.WithUser("postgres"),
@@ -41,8 +41,13 @@
 //   - insights_events_hourly, insights_events_hourly_state — Hourly event
 //     counts and the time range they cover (see Insights)
 //
-// Each table includes a version column and an attrs JSONB column that holds
-// the full serialised entity.
+// Issues, alerts and move mappings are stored as JSON in an attrs JSONB column.
+// JSONB does not keep the key order or whitespace of the original JSON, and
+// cannot store NUL characters (U+0000).
+//
+// Unique indexes ensure that a channel has at most one open issue per
+// correlation ID, one issue per Slack post ID, and one move mapping per
+// correlation ID. Saving a duplicate fails.
 //
 // # Connection Pool
 //
@@ -71,12 +76,17 @@
 // readers use for count queries over long time ranges. Read-only consumers use
 // [NewInsightsReader], which needs only SELECT privileges and never runs DDL.
 //
-// # Schema Validation
+// # Schema Migrations
 //
-// When [Client.Init] is called with skipSchemaValidation set to false, it
-// queries information_schema.columns and verifies that every expected column
-// exists with the correct data type and nullability. Pass true to skip this
-// check in environments where the schema is managed externally.
+// [Client.Init] runs the schema migrations that are not yet applied, each in
+// its own transaction, and records them in the migrations table. The
+// skipSchemaValidation argument is ignored.
+//
+// # Statement Timeout
+//
+// Statements on the main connection pool are cancelled by the server after 30
+// seconds. This can be changed or disabled with [WithStatementTimeout]. Schema
+// migrations are not limited by it.
 //
 // # SSL
 //

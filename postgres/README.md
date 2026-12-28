@@ -24,7 +24,7 @@ import (
     postgres "github.com/slackmgr/plugins/postgres"
 )
 
-client := postgres.New(
+client := postgres.New(logger, // types.Logger
     postgres.WithHost("localhost"),
     postgres.WithPort(5432),
     postgres.WithUser("myuser"),
@@ -65,6 +65,7 @@ All options are provided via `With*` constructor functions. Only `WithUser` and 
 | `WithMoveMappingsTable(string)` | `"move_mappings"` | Move mappings table name |
 | `WithChannelProcessingStateTable(string)` | `"channel_processing_state"` | Channel processing state table name |
 | `WithSchemaMigrationsTable(string)` | `"schema_migrations"` | Migration tracking table name |
+| `WithStatementTimeout(time.Duration)` | `30s` | `statement_timeout` of the main pool: the server cancels statements that run longer. `0` keeps the server default. Schema migrations are not limited by it, and the insights pools have their own timeouts. |
 | `WithAlertsTimeToLive(time.Duration)` | `30 days` | TTL applied to alert records. Must be greater than zero. |
 | `WithIssuesTimeToLive(time.Duration)` | `180 days` | TTL applied to closed issue records. Open issues never expire. Must be greater than zero. |
 | `WithTTLCleanupInterval(time.Duration)` | `1h` | How often the background goroutine physically deletes expired rows. Must be greater than zero. |
@@ -104,7 +105,7 @@ postgres.SSLModeVerifyFull // SSL with CA and hostname verification
 Example — full mutual TLS with a private CA using certificate files:
 
 ```go
-client := postgres.New(
+client := postgres.New(logger,
     postgres.WithUser("appuser"),
     postgres.WithDatabase("appdb"),
     postgres.WithSSLMode(postgres.SSLModeVerifyFull),
@@ -119,7 +120,7 @@ client := postgres.New(
 Custom table names are useful for multi-tenant setups or running integration tests alongside production data:
 
 ```go
-client := postgres.New(
+client := postgres.New(logger,
     postgres.WithUser("myuser"),
     postgres.WithDatabase("mydb"),
     postgres.WithIssuesTable("myapp_issues"),
@@ -140,7 +141,7 @@ When a record's TTL expires it is immediately excluded from all read operations.
 To override the defaults:
 
 ```go
-client := postgres.New(
+client := postgres.New(logger,
     postgres.WithUser("myuser"),
     postgres.WithDatabase("mydb"),
     postgres.WithAlertsTimeToLive(7 * 24 * time.Hour),   // 7 days
@@ -163,6 +164,8 @@ Eight tables are created on first `Init`:
 - **`insights_events_hourly`** and **`insights_events_hourly_state`** — Hourly event counts and the time range they cover (migration 6, see [Hourly counts](#hourly-counts)). Named after the events table.
 - **`schema_migrations`** — Migration tracking (version + applied timestamp)
 
+Migration 8 drops four indexes that the unique indexes (see [Behaviour](#behaviour)) made redundant: `<issues>_channel_correlation_idx`, `<issues>_channel_slack_post_idx`, `<issues>_is_open_idx` and `<move_mappings>_channel_correlation_idx`. This is instant, but briefly locks the tables.
+
 All data tables include a `version` column for data-format versioning and an `attrs` JSONB column for flexible storage (nullable in `insights_events`). The `issues` and `alerts` tables additionally include an `expires_at` column used for TTL.
 
 `DropAllData` also drops the insights tables and all partitions.
@@ -170,12 +173,22 @@ All data tables include a `version` column for data-format versioning and an `at
 Use `WithSchemaMigrationsTable` to customise the migrations table name (useful when running multiple instances in the same database):
 
 ```go
-client := postgres.New(
+client := postgres.New(logger,
     postgres.WithUser("myuser"),
     postgres.WithDatabase("mydb"),
     postgres.WithSchemaMigrationsTable("myapp_schema_migrations"),
 )
 ```
+
+## Behaviour
+
+- **Uniqueness** — unique indexes allow one open issue per channel and correlation ID, one issue per channel and Slack post ID, and one move mapping per channel and correlation ID. Saving a duplicate fails. Issues without a Slack post ID are not subject to the second rule.
+- **Batches** — `SaveIssues` is atomic: all issues are saved, or none.
+- **Consistency** — a write is visible to all reads that start after it returns.
+- **Moves** — `MoveIssue` saves the issue with its new channel ID. An issue that is not stored in the source channel is created in the target channel, so it is never lost.
+- **JSON** — bodies are stored as JSONB, which does not keep key order or whitespace, and cannot store NUL characters (`types.Alert.Clean` removes them from alerts).
+- **Timestamps** — the channel processing state is stored with microsecond precision, and its created time is never changed after the first save.
+- **`skipSchemaValidation`** — the argument of `Init` is ignored. Migrations always run.
 
 ## Insights
 
@@ -303,6 +316,17 @@ A filter list with one value is compared with `=` (rather than `= ANY`), so that
 Count and stats queries fetch one row more than the limit. Without an explicit `Limit`, a query matching more than `types.MaxInsightsRows` groups fails with `types.ErrInsightsTooManyRows`; with one, the extra rows are dropped.
 
 Queries use whitelisted SQL expressions only; all values, including the value key and bucket size, are bind parameters. Every query is validated with its `Validate` method first.
+
+## Development
+
+`make test` runs the unit tests. The integration tests, which cover the whole `types.DB` implementation and the insights queries, need a local PostgreSQL:
+
+```bash
+docker compose up -d
+make test-integration
+```
+
+They use their own tables (`__*_integration_test`) and also run in CI.
 
 ## License
 

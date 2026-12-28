@@ -60,6 +60,14 @@ var (
 	}
 )
 
+// ExportMigrationLockKey is the advisory lock key held while running schema migrations.
+const ExportMigrationLockKey = migrationLockKey
+
+// QueryRowOnMainPool runs a single-row query on the main pool.
+func (c *Client) QueryRowOnMainPool(ctx context.Context, sql string, dest ...any) error {
+	return c.conn.QueryRow(ctx, sql).Scan(dest...)
+}
+
 // Pool exports the internal pool interface for testing.
 type Pool = pool
 

@@ -219,7 +219,7 @@ func expectMigrations(mock pgxmock.PgxPoolIface) {
 	mock.ExpectExec("").WillReturnResult(pgxmock.NewResult("", 0))
 
 	// Number of statements in each migration, in order.
-	for _, stmtCount := range []int{10, 3, 2, 4, 2, 7, 1} {
+	for _, stmtCount := range []int{10, 3, 2, 4, 2, 7, 1, 4} {
 		expectMigration(mock, stmtCount)
 	}
 }
@@ -227,6 +227,7 @@ func expectMigrations(mock pgxmock.PgxPoolIface) {
 // expectMigration sets up mock expectations for a single pending migration with the given number of statements.
 func expectMigration(mock pgxmock.PgxPoolIface, stmtCount int) {
 	mock.ExpectBegin()
+	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(pgxmock.NewResult("SET", 0))
 	// Advisory lock — passes migrationLockKey as argument
 	mock.ExpectExec("pg_advisory_xact_lock").WithArgs(pgxmock.AnyArg()).WillReturnResult(pgxmock.NewResult("", 0))
 	// SELECT EXISTS — passes migration version as argument

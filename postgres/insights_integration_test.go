@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	postgres "github.com/slackmgr/plugins/postgres"
 	"github.com/slackmgr/types"
-	"github.com/slackmgr/types/dbtests"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +43,7 @@ func TestInsightsIntegration(t *testing.T) {
 	require.NotNil(t, client.InsightsSink())
 	require.NotNil(t, client.InsightsReader())
 
-	dbtests.RunAllInsightsTests(t, client, client.InsightsSink(), client.InsightsReader())
+	runInsightsTests(t, client.InsightsReader())
 }
 
 func TestInsightsStandaloneReaderIntegration(t *testing.T) {
@@ -52,7 +51,7 @@ func TestInsightsStandaloneReaderIntegration(t *testing.T) {
 
 	require.NoError(t, reader.CheckSchema(context.Background()))
 
-	dbtests.RunAllInsightsTests(t, client, client.InsightsSink(), reader)
+	runInsightsTests(t, reader)
 }
 
 func TestInsightsReaderIsReadOnlyIntegration(t *testing.T) {

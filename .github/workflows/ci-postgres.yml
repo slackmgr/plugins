@@ -75,6 +75,49 @@ jobs:
         grep "coverage:" /tmp/test-output.txt >> $GITHUB_STEP_SUMMARY || true
         exit $test_exit
 
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+
+    # Must match docker-compose.yml, which is used for local runs.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qwerty
+          POSTGRES_DB: slack_manager
+        options: >-
+          --health-cmd "pg_isready -U postgres -d slack_manager"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7.0.1
+
+    - name: Read Go version
+      id: go-version
+      run: |
+        version=$(sed -nE 's/^go ([0-9]+\.[0-9]+).*/\1/p' postgres/go.mod)
+        if [ -z "$version" ]; then echo "::error::Could not read Go version from postgres/go.mod"; exit 1; fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
+      uses: actions/setup-go@v7.0.0
+      with:
+        go-version: ${{ steps.go-version.outputs.version }}
+        check-latest: true
+        cache: true
+        cache-dependency-path: 'postgres/go.sum'
+
+    - name: Run integration tests
+      working-directory: postgres
+      run: go test -race -tags=integration -timeout 60s ./...
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

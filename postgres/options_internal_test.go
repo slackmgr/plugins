@@ -160,6 +160,24 @@ func TestMigrations(t *testing.T) {
 	})
 }
 
+func TestMigration8_DropRedundantIndexes(t *testing.T) {
+	t.Parallel()
+
+	o := newOptions()
+	o.issuesTable = "my_issues"
+	o.moveMappingsTable = "my_mappings"
+
+	migrations := o.migrations()
+	require.GreaterOrEqual(t, len(migrations), 8)
+	require.Equal(t, 8, migrations[7].version)
+	assert.Equal(t, []string{
+		"DROP INDEX IF EXISTS my_issues_channel_correlation_idx;",
+		"DROP INDEX IF EXISTS my_issues_channel_slack_post_idx;",
+		"DROP INDEX IF EXISTS my_issues_is_open_idx;",
+		"DROP INDEX IF EXISTS my_mappings_channel_correlation_idx;",
+	}, migrations[7].stmts)
+}
+
 func TestMigration4_InsightsEvents(t *testing.T) {
 	t.Parallel()
 
@@ -235,7 +253,7 @@ func TestMigration7_InsightsIssueIndex(t *testing.T) {
 	o.insightsEventsTable = "my_events"
 
 	migrations := o.migrations()
-	require.Len(t, migrations, 7)
+	require.GreaterOrEqual(t, len(migrations), 7)
 	require.Equal(t, 7, migrations[6].version)
 	assert.Equal(t, []string{
 		"CREATE INDEX IF NOT EXISTS my_events_issue_events_idx ON ONLY my_events (type, occurred_at) INCLUDE (issue_id, channel_id, correlation_id, route_key, client, reason) " +

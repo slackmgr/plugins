@@ -51,6 +51,8 @@ var (
 	_ types.InsightsReaderProvider = (*Client)(nil)
 )
 
+// New creates a new [Client] with the given options. [WithUser] and [WithDatabase] are required, all other options have
+// defaults. Call [Client.Connect] and [Client.Init] before using the client.
 func New(logger types.Logger, opts ...Option) *Client {
 	o := newOptions()
 	for _, opt := range opts {
@@ -62,6 +64,8 @@ func New(logger types.Logger, opts ...Option) *Client {
 	return &Client{opts: o, logger: logger}
 }
 
+// Connect validates the options, and opens and pings the connection pool (and the insights pool, if enabled with
+// [WithInsightsEnabled]). Existing pools are closed first. It must complete before the client is used concurrently.
 func (c *Client) Connect(ctx context.Context) error {
 	// Close existing connections if any to prevent leaks
 	if c.conn != nil {
@@ -111,6 +115,16 @@ func (c *Client) Connect(ctx context.Context) error {
 		config.MaxConnLifetimeJitter = *c.opts.poolMaxConnectionLifetimeJitter
 	}
 
+	if c.opts.statementTimeout > 0 {
+		sql := fmt.Sprintf("SET statement_timeout = %d", c.opts.statementTimeout.Milliseconds())
+
+		// Set after connecting rather than as a startup parameter, which PgBouncer rejects by default.
+		config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, sql)
+			return err
+		}
+	}
+
 	conn, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return fmt.Errorf("failed to create new Postgres connection pool: %w", err)
@@ -136,6 +150,8 @@ func (c *Client) Connect(ctx context.Context) error {
 	return nil
 }
 
+// Close stops the background goroutines, waits for them to finish, and closes the connection pools. The client can be
+// connected again with [Client.Connect].
 func (c *Client) Close(_ context.Context) error {
 	c.mu.Lock()
 	if c.cancelTTL != nil {
@@ -173,6 +189,11 @@ func (c *Client) Close(_ context.Context) error {
 // Init() calls against the same database.
 const migrationLockKey = int64(5843298)
 
+// Init runs the schema migrations that are not yet applied, and starts the background TTL cleanup (and the insights
+// maintenance, if enabled). It is safe to call more than once, and from several instances at the same time.
+//
+// The skipSchemaValidation argument of [types.DB] is ignored: the migrations always run, and there is no separate
+// validation.
 func (c *Client) Init(ctx context.Context, _ bool) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -200,6 +221,8 @@ func (c *Client) Init(ctx context.Context, _ bool) error {
 	return nil
 }
 
+// DropAllData drops all tables, including the insights tables and the migrations table. [Client.Init] must be called to
+// create them again. It is intended for tests.
 func (c *Client) DropAllData(ctx context.Context) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -225,6 +248,7 @@ func (c *Client) DropAllData(ctx context.Context) error {
 	return nil
 }
 
+// SaveAlert creates or updates an alert. It expires after the alerts time to live (see [WithAlertsTimeToLive]).
 func (c *Client) SaveAlert(ctx context.Context, alert *types.Alert) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -251,7 +275,7 @@ func (c *Client) SaveAlert(ctx context.Context, alert *types.Alert) error {
 	param3 := string(body)
 	param4 := expiresAt
 
-	sql := fmt.Sprintf("INSERT INTO %s (id, version, attrs, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET attrs = EXCLUDED.attrs, expires_at = EXCLUDED.expires_at", c.opts.alertsTable)
+	sql := fmt.Sprintf("INSERT INTO %s (id, version, attrs, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, attrs = EXCLUDED.attrs, expires_at = EXCLUDED.expires_at", c.opts.alertsTable)
 
 	if _, err := c.conn.Exec(ctx, sql, param1, param2, param3, param4); err != nil {
 		return fmt.Errorf("failed to save alert to Postgres db: %w", err)
@@ -260,6 +284,11 @@ func (c *Client) SaveAlert(ctx context.Context, alert *types.Alert) error {
 	return nil
 }
 
+// SaveIssue creates or updates an issue. Closed issues expire after the issues time to live (see
+// [WithIssuesTimeToLive]), open issues never expire.
+//
+// It returns an error if the channel already has another open issue with the same correlation ID, or another issue with
+// the same Slack post ID. Issues without a Slack post ID are not subject to the latter.
 func (c *Client) SaveIssue(ctx context.Context, issue types.Issue) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -285,6 +314,8 @@ func (c *Client) SaveIssue(ctx context.Context, issue types.Issue) error {
 	return nil
 }
 
+// SaveIssues creates or updates multiple issues atomically: if one of them cannot be saved (see [Client.SaveIssue]),
+// none of them are.
 func (c *Client) SaveIssues(ctx context.Context, issues ...types.Issue) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -334,6 +365,10 @@ func (c *Client) SaveIssues(ctx context.Context, issues ...types.Issue) error {
 	return nil
 }
 
+// MoveIssue moves an issue to another channel, by saving it with its new channel ID. The channel ID of the issue must
+// already be targetChannelID.
+//
+// If the issue is not stored in the source channel, it is created in the target channel, so that it is never lost.
 func (c *Client) MoveIssue(ctx context.Context, issue types.Issue, sourceChannelID, targetChannelID string) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -368,6 +403,8 @@ func (c *Client) MoveIssue(ctx context.Context, issue types.Issue, sourceChannel
 	return nil
 }
 
+// FindOpenIssueByCorrelationID finds the open issue with the given correlation ID in a channel, and returns its ID and
+// JSON body. It returns an empty ID and a nil body if there is none. A unique index ensures that there is at most one.
 func (c *Client) FindOpenIssueByCorrelationID(ctx context.Context, channelID, correlationID string) (string, json.RawMessage, error) {
 	if c.conn == nil {
 		return "", nil, errNotConnected
@@ -402,6 +439,9 @@ func (c *Client) FindOpenIssueByCorrelationID(ctx context.Context, channelID, co
 	return id, body, nil
 }
 
+// FindIssueBySlackPostID finds the open or closed issue with the given Slack post ID in a channel, and returns its ID and
+// JSON body. It returns an empty ID and a nil body if there is none, or if it has expired. A unique index ensures that
+// there is at most one.
 func (c *Client) FindIssueBySlackPostID(ctx context.Context, channelID, postID string) (string, json.RawMessage, error) {
 	if c.conn == nil {
 		return "", nil, errNotConnected
@@ -436,6 +476,7 @@ func (c *Client) FindIssueBySlackPostID(ctx context.Context, channelID, postID s
 	return id, body, nil
 }
 
+// FindActiveChannels returns the IDs of all channels with at least one open issue, in no particular order.
 func (c *Client) FindActiveChannels(ctx context.Context) ([]string, error) {
 	if c.conn == nil {
 		return nil, errNotConnected
@@ -469,6 +510,7 @@ func (c *Client) FindActiveChannels(ctx context.Context) ([]string, error) {
 	return channels, nil
 }
 
+// LoadOpenIssuesInChannel returns the JSON bodies of all open issues in a channel, by issue ID.
 func (c *Client) LoadOpenIssuesInChannel(ctx context.Context, channelID string) (map[string]json.RawMessage, error) {
 	if c.conn == nil {
 		return nil, errNotConnected
@@ -507,6 +549,7 @@ func (c *Client) LoadOpenIssuesInChannel(ctx context.Context, channelID string) 
 	return issues, nil
 }
 
+// SaveMoveMapping creates or updates a move mapping.
 func (c *Client) SaveMoveMapping(ctx context.Context, moveMapping types.MoveMapping) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -531,7 +574,7 @@ func (c *Client) SaveMoveMapping(ctx context.Context, moveMapping types.MoveMapp
 	param4 := moveMapping.GetCorrelationID()
 	param5 := string(body)
 
-	sql := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, correlation_id, attrs) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO UPDATE SET attrs = EXCLUDED.attrs", c.opts.moveMappingsTable)
+	sql := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, correlation_id, attrs) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, attrs = EXCLUDED.attrs", c.opts.moveMappingsTable)
 
 	if _, err := c.conn.Exec(ctx, sql, param1, param2, param3, param4, param5); err != nil {
 		return fmt.Errorf("failed to save move mapping to Postgres db: %w", err)
@@ -540,6 +583,7 @@ func (c *Client) SaveMoveMapping(ctx context.Context, moveMapping types.MoveMapp
 	return nil
 }
 
+// FindMoveMapping returns the JSON body of the move mapping for a channel and correlation ID, or nil if there is none.
 func (c *Client) FindMoveMapping(ctx context.Context, channelID, correlationID string) (json.RawMessage, error) {
 	if c.conn == nil {
 		return nil, errNotConnected
@@ -573,6 +617,7 @@ func (c *Client) FindMoveMapping(ctx context.Context, channelID, correlationID s
 	return body, nil
 }
 
+// DeleteMoveMapping deletes the move mapping for a channel and correlation ID. It does nothing if there is none.
 func (c *Client) DeleteMoveMapping(ctx context.Context, channelID, correlationID string) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -598,6 +643,8 @@ func (c *Client) DeleteMoveMapping(ctx context.Context, channelID, correlationID
 	return nil
 }
 
+// SaveChannelProcessingState creates or updates the processing state of a channel. Timestamps are stored with microsecond
+// precision, and the created time of an existing state is not changed.
 func (c *Client) SaveChannelProcessingState(ctx context.Context, state *types.ChannelProcessingState) error {
 	if c.conn == nil {
 		return errNotConnected
@@ -622,7 +669,7 @@ func (c *Client) SaveChannelProcessingState(ctx context.Context, state *types.Ch
 	}
 	param7 := state.OpenIssues
 
-	sql := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, created, last_processed, last_channel_activity, open_issues) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO UPDATE SET last_processed = EXCLUDED.last_processed, last_channel_activity = EXCLUDED.last_channel_activity, open_issues = EXCLUDED.open_issues", c.opts.channelProcessingStateTable)
+	sql := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, created, last_processed, last_channel_activity, open_issues) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, last_processed = EXCLUDED.last_processed, last_channel_activity = EXCLUDED.last_channel_activity, open_issues = EXCLUDED.open_issues", c.opts.channelProcessingStateTable)
 
 	if _, err := c.conn.Exec(ctx, sql, param1, param2, param3, param4, param5, param6, param7); err != nil {
 		return fmt.Errorf("failed to save channel processing state to Postgres db: %w", err)
@@ -631,6 +678,7 @@ func (c *Client) SaveChannelProcessingState(ctx context.Context, state *types.Ch
 	return nil
 }
 
+// FindChannelProcessingState returns the processing state of a channel, or nil if there is none.
 func (c *Client) FindChannelProcessingState(ctx context.Context, channelID string) (*types.ChannelProcessingState, error) {
 	if c.conn == nil {
 		return nil, errNotConnected
@@ -692,7 +740,7 @@ func (c *Client) getIssueInsertSQL(issue types.Issue) (string, []any, error) {
 	param7 := string(body)
 	param8 := expiresAt
 
-	statement := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, correlation_id, is_open, slack_post_id, attrs, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET channel_id = EXCLUDED.channel_id, is_open = EXCLUDED.is_open, slack_post_id = EXCLUDED.slack_post_id, attrs = EXCLUDED.attrs, expires_at = EXCLUDED.expires_at", c.opts.issuesTable)
+	statement := fmt.Sprintf("INSERT INTO %s (id, version, channel_id, correlation_id, is_open, slack_post_id, attrs, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, channel_id = EXCLUDED.channel_id, is_open = EXCLUDED.is_open, slack_post_id = EXCLUDED.slack_post_id, attrs = EXCLUDED.attrs, expires_at = EXCLUDED.expires_at", c.opts.issuesTable)
 	args := []any{param1, param2, param3, param4, param5, param6, param7, param8}
 
 	return statement, args, nil
@@ -726,6 +774,11 @@ func (c *Client) applyMigration(ctx context.Context, m migration) error {
 	}
 
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Migrations may take a long time on a large database, and so may waiting for another instance to run them.
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+		return fmt.Errorf("failed to disable the statement timeout for migration %d: %w", m.version, err)
+	}
 
 	// Advisory lock serialises concurrent Init() calls within the same database.
 	// The lock is automatically released when the transaction ends.

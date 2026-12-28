@@ -13,6 +13,19 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+### Added
+- `WithStatementTimeout`: the `statement_timeout` of the main connection pool. Schema migrations are not limited by it
+
+### Changed
+- **Statements on the main connection pool are now cancelled by the server after 30 seconds.** Use `WithStatementTimeout` to change this, or `WithStatementTimeout(0)` to keep the server default as before
+- Schema migration 8 drops four indexes on the issues and move mappings tables that were redundant since the unique indexes of migration 2, which makes writes cheaper
+- The shared database tests of `github.com/slackmgr/types/dbtests` are now part of this module, and the integration tests run in CI
+- Documentation: all exported identifiers have doc comments, the README describes uniqueness, atomicity and other storage behaviour, and the incorrect description of schema validation is removed
+
+### Fixed
+- Users and passwords with a space did not work, since the space was sent as `+`
+- Saving an existing row did not update its `version` column
+
 ## [0.10.0] - 2026-12-17
 
 ### Added

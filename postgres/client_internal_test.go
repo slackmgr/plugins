@@ -61,7 +61,7 @@ func TestGetIssueInsertSQL(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Contains(t, sql, "INSERT INTO test_issues")
-		assert.Contains(t, sql, "ON CONFLICT (id) DO UPDATE")
+		assert.Contains(t, sql, "ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version")
 		require.Len(t, args, 8)
 		assert.Equal(t, "uid-123", args[0])
 		assert.Equal(t, IssueModelVersion, args[1])

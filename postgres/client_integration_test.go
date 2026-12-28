@@ -10,7 +10,6 @@ import (
 
 	postgres "github.com/slackmgr/plugins/postgres"
 	"github.com/slackmgr/types"
-	"github.com/slackmgr/types/dbtests"
 )
 
 var client *postgres.Client
@@ -76,92 +75,4 @@ func TestMain(m *testing.M) {
 	}
 
 	os.Exit(code)
-}
-
-func TestSaveAlertIntegration(t *testing.T) {
-	dbtests.TestSaveAlert(t, client)
-}
-
-func TestSaveIssueIntegration(t *testing.T) {
-	dbtests.TestSaveIssue(t, client)
-}
-
-func TestFindOpenIssueByCorrelationIDIntegration(t *testing.T) {
-	dbtests.TestFindOpenIssueByCorrelationID(t, client)
-}
-
-func TestFindIssueBySlackPostIDIntegration(t *testing.T) {
-	dbtests.TestFindIssueBySlackPostID(t, client)
-}
-
-func TestSaveIssuesIntegration(t *testing.T) {
-	dbtests.TestSaveIssues(t, client)
-}
-
-func TestFindActiveChannelsIntegration(t *testing.T) {
-	dbtests.TestFindActiveChannels(t, client)
-}
-
-func TestLoadOpenIssuesInChannelIntegration(t *testing.T) {
-	dbtests.TestLoadOpenIssuesInChannel(t, client)
-}
-
-func TestCreatingAndFindingMoveMappingsIntegration(t *testing.T) {
-	dbtests.TestCreatingAndFindingMoveMappings(t, client)
-}
-
-func TestDeletingMoveMappingsIntegration(t *testing.T) {
-	dbtests.TestDeletingMoveMappings(t, client)
-}
-
-func TestCreatingAndFindingChannelProcessingStateIntegration(t *testing.T) {
-	dbtests.TestCreatingAndFindingChannelProcessingState(t, client)
-}
-
-func TestChannelProcessingState_EdgeCasesIntegration(t *testing.T) {
-	dbtests.TestChannelProcessingState_EdgeCases(t, client)
-}
-
-func TestConcurrentMoveMappingIntegration(t *testing.T) {
-	dbtests.TestConcurrentMoveMapping(t, client)
-}
-
-func TestConcurrentSaveIssueIntegration(t *testing.T) {
-	dbtests.TestConcurrentSaveIssue(t, client)
-}
-
-func TestContextCancellationIntegration(t *testing.T) {
-	dbtests.TestContextCancellation(t, client)
-}
-
-func TestFindActiveChannels_ManyChannelsIntegration(t *testing.T) {
-	dbtests.TestFindActiveChannels_ManyChannels(t, client)
-}
-
-func TestInitIntegration(t *testing.T) {
-	dbtests.TestInit(t, client)
-}
-
-func TestInit_WithSchemaValidationIntegration(t *testing.T) {
-	dbtests.TestInit_WithSchemaValidation(t, client)
-}
-
-func TestLoadOpenIssuesInChannel_LargeDatasetIntegration(t *testing.T) {
-	dbtests.TestLoadOpenIssuesInChannel_LargeDataset(t, client)
-}
-
-func TestMoveIssueIntegration(t *testing.T) {
-	dbtests.TestMoveIssue(t, client)
-}
-
-func TestMoveIssue_EdgeCasesIntegration(t *testing.T) {
-	dbtests.TestMoveIssue_EdgeCases(t, client)
-}
-
-func TestSaveIssue_ComplexAlertIntegration(t *testing.T) {
-	dbtests.TestSaveIssue_ComplexAlert(t, client)
-}
-
-func TestSpecialCharactersInCorrelationIDIntegration(t *testing.T) {
-	dbtests.TestSpecialCharactersInCorrelationID(t, client)
 }
