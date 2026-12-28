@@ -13,6 +13,8 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-28
+
 ### Deprecated
 - The plugin is no longer maintained, and this is its last release. Use `github.com/slackmgr/plugins/postgres` instead. The README lists the known bugs
 
@@ -107,7 +109,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-dynamodb-plugin` to `github.com/slackmgr/plugins/dynamodb`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.5...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.6...HEAD
+[0.4.6]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.5...dynamodb/v0.4.6
 [0.4.5]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.4...dynamodb/v0.4.5
 [0.4.4]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.3...dynamodb/v0.4.4
 [0.4.3]: https://github.com/slackmgr/plugins/compare/dynamodb/v0.4.2...dynamodb/v0.4.3
