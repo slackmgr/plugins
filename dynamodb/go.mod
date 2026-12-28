@@ -1,3 +1,4 @@
+// Deprecated: no longer maintained, and has known bugs. Use github.com/slackmgr/plugins/postgres instead.
 module github.com/slackmgr/plugins/dynamodb
 
 go 1.26

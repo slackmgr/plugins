@@ -42,4 +42,7 @@
 // # Concurrency
 //
 // [Client] is safe for concurrent use by multiple goroutines.
+//
+// Deprecated: No longer maintained, and has known bugs. Use github.com/slackmgr/plugins/postgres instead. See
+// the README for details.
 package dynamodb

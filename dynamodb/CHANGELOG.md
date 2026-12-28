@@ -13,6 +13,9 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+### Deprecated
+- The plugin is no longer maintained, and this is its last release. Use `github.com/slackmgr/plugins/postgres` instead. The README lists the known bugs
+
 ## [0.4.5] - 2026-12-02
 
 ### Changed

@@ -1,5 +1,13 @@
 # dynamodb
 
+> **Deprecated.** This plugin is no longer maintained, and this is its last release. Use the [postgres](https://github.com/slackmgr/plugins/tree/main/postgres) plugin instead.
+>
+> Known bugs, which will not be fixed:
+>
+> - A lookup by correlation ID can also match issues with a longer correlation ID that starts with the same characters (e.g. `service-1` also matches `service-10`). Alerts are then added to the wrong issue, or fail.
+> - Lookups are eventually consistent, so alerts that arrive close together can create duplicate issues or overwrite each other's changes. Once a channel has two open issues with the same correlation ID, lookups of it fail until one of them is closed.
+> - `MoveIssue` fails if the issue is not stored in the source channel.
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/slackmgr/plugins/dynamodb.svg)](https://pkg.go.dev/github.com/slackmgr/plugins/dynamodb)
 [![Go Report Card](https://goreportcard.com/badge/github.com/slackmgr/plugins/dynamodb)](https://goreportcard.com/report/github.com/slackmgr/plugins/dynamodb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
