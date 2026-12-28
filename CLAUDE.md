@@ -11,16 +11,11 @@ This is the `slackmgr/plugins` monorepo — a single repository hosting all Slac
 ```
 plugins/
 ├── .github/workflows/ci-sqs.yml      # CI for sqs (path-filtered)
-├── .github/workflows/ci-dynamodb.yml # CI for dynamodb (path-filtered)
 ├── .github/workflows/ci-postgres.yml # CI for postgres (path-filtered)
 ├── .github/workflows/ci-pubsub.yml   # CI for pubsub (path-filtered)
 ├── .github/workflows/ci-oidc.yml     # CI for oidc (path-filtered)
 ├── .golangci.yaml             # Shared linter config (discovered by golangci-lint in each subdir)
 ├── sqs/                       # AWS SQS plugin — module: github.com/slackmgr/plugins/sqs
-│   ├── go.mod
-│   ├── go.sum
-│   └── CLAUDE.md
-├── dynamodb/                  # AWS DynamoDB plugin — module: github.com/slackmgr/plugins/dynamodb
 │   ├── go.mod
 │   ├── go.sum
 │   └── CLAUDE.md
@@ -82,7 +77,6 @@ Tags are **prefixed with the plugin name** to support independent versioning of 
 
 ```
 sqs/v0.2.0
-dynamodb/v0.3.0
 postgres/v0.3.3
 pubsub/v0.1.0
 <future-plugin>/v1.0.0
@@ -133,7 +127,7 @@ Follows [Semantic Versioning](https://semver.org/) per plugin:
 - **NEVER** create a tag without updating the plugin's `CHANGELOG.md` first
 - **ALWAYS** review all commits since the last tag for that plugin — do not rely on memory or summaries
 - Tags in this repo are plugin-scoped; a `sqs/vX.Y.Z` tag has no meaning for other plugins
-- **`scripts/` is excluded from tagging and releases** — scripts are internal tools, not published modules; no tags, changelogs, or GitHub releases are created for them
+- The `dynamodb` plugin is retired and deleted, and `postgres` is the only database plugin. Keep its tags and releases
 
 ## Adding a New Plugin
 
