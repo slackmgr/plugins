@@ -13,6 +13,11 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-28
+
+### Changed
+- Bump `github.com/slackmgr/types` to v0.25.0 (removes `dbtests`, documents the requirements for `DB` implementations)
+
 ## [0.11.0] - 2026-12-28
 
 ### Added
@@ -202,7 +207,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-postgres-plugin` to `github.com/slackmgr/plugins/postgres`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.0...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.1...HEAD
+[0.11.1]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.0...postgres/v0.11.1
 [0.11.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.10.0...postgres/v0.11.0
 [0.10.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.9.0...postgres/v0.10.0
 [0.9.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.8.3...postgres/v0.9.0
