@@ -1,5 +1,9 @@
 # postgres
 
+> **Deprecated.** The plugin is now part of [core](https://github.com/slackmgr/core/tree/main/postgres), and this is its last release. From `core` v0.49.0, use `github.com/slackmgr/core/postgres` instead. Options, tables and data are the same.
+>
+> This module does not work with `core` v0.49.0 or later, or with `types` v0.26.0 or later.
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/slackmgr/plugins/postgres.svg)](https://pkg.go.dev/github.com/slackmgr/plugins/postgres)
 [![Go Report Card](https://goreportcard.com/badge/github.com/slackmgr/plugins/postgres)](https://goreportcard.com/report/github.com/slackmgr/plugins/postgres)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)

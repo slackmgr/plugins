@@ -1,3 +1,4 @@
+// Deprecated: moved to github.com/slackmgr/core/postgres, and does not work with core v0.49.0 or later.
 module github.com/slackmgr/plugins/postgres
 
 go 1.26.0

@@ -13,6 +13,11 @@ For history prior to this monorepo migration, see the
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-29
+
+### Deprecated
+- The plugin is now `github.com/slackmgr/core/postgres` (from `core` v0.49.0), and this is its last release. Options, tables and data are the same. This module does not work with `core` v0.49.0 or later, or with `github.com/slackmgr/types` v0.26.0 or later
+
 ## [0.11.1] - 2026-12-28
 
 ### Changed
@@ -207,7 +212,8 @@ _Initial version in the slackmgr/plugins monorepo. For prior history see the
 
 - Module path updated from `github.com/slackmgr/slack-manager-postgres-plugin` to `github.com/slackmgr/plugins/postgres`
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.1...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.2...HEAD
+[0.11.2]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.1...postgres/v0.11.2
 [0.11.1]: https://github.com/slackmgr/plugins/compare/postgres/v0.11.0...postgres/v0.11.1
 [0.11.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.10.0...postgres/v0.11.0
 [0.10.0]: https://github.com/slackmgr/plugins/compare/postgres/v0.9.0...postgres/v0.10.0
