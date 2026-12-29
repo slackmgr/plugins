@@ -10,6 +10,11 @@ Versions are tagged using the `pubsub/vX.Y.Z` convention per the
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-29
+
+### Security
+- Bump `golang.org/x/net` to v0.64.0 (indirect), fixing vulnerabilities GO-2026-7051 and GO-2026-7052 (excessive CPU usage)
+
 ## [0.2.4] - 2026-12-02
 
 ### Changed
@@ -97,7 +102,8 @@ _Initial version in the slackmgr/plugins monorepo. The plugin was previously dev
 - Functional options pattern for all configuration (`WithPublisher*`, `WithSubscriber*`)
 - Dependency injection interfaces for testing (`pubsubClient`, `pubsubPublisher`, `pubsubSubscriber`)
 
-[Unreleased]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.4...HEAD
+[Unreleased]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.5...HEAD
+[0.2.5]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.4...pubsub/v0.2.5
 [0.2.4]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.3...pubsub/v0.2.4
 [0.2.3]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.2...pubsub/v0.2.3
 [0.2.2]: https://github.com/slackmgr/plugins/compare/pubsub/v0.2.1...pubsub/v0.2.2
