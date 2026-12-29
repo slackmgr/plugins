@@ -107,7 +107,9 @@ func newFakeIDP(t *testing.T, published ...string) *fakeIDP {
 				issuer = idp.server.URL
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": idp.server.URL + "/jwks"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": idp.server.URL + "/jwks"}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		case "/jwks":
 			idp.jwksFetches.Add(1)
 
@@ -137,7 +139,9 @@ func newFakeIDP(t *testing.T, published ...string) *fakeIDP {
 				set.Keys = append(set.Keys, key)
 			}
 
-			_ = json.NewEncoder(w).Encode(set)
+			if err := json.NewEncoder(w).Encode(set); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
