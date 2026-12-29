@@ -54,7 +54,6 @@ jobs:
         cache-dependency-path: |
           go.work
           oidc/go.sum
-          postgres/go.sum
           pubsub/go.sum
           sqs/go.sum
 
@@ -94,7 +93,6 @@ jobs:
         cache-dependency-path: |
           go.work
           oidc/go.sum
-          postgres/go.sum
           pubsub/go.sum
           sqs/go.sum
 
@@ -104,7 +102,7 @@ jobs:
     - name: Run govulncheck
       run: |
         mkdir -p vuln-sarif
-        for plugin in sqs postgres pubsub oidc; do
+        for plugin in sqs pubsub oidc; do
           govulncheck -C $plugin -format sarif ./... > vuln-sarif/${plugin}.sarif || true
         done
         jq -s '
