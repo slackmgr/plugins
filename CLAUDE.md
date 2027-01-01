@@ -36,7 +36,7 @@ There is **no root `go.mod`**. Each plugin is a fully independent Go module.
 Run all commands from within the relevant plugin subdirectory (e.g. `cd sqs`):
 
 ```bash
-make test            # gosec, go fmt, go test (with -race and -cover), go vet
+make test            # gosec, govulncheck, go fmt, go test (with -race and -cover), go vet
 make lint            # golangci-lint (picks up root .golangci.yaml automatically)
 make lint-fix        # golangci-lint --fix
 make init            # go mod tidy
@@ -45,20 +45,7 @@ make bump-common-lib # update github.com/slackmgr/types to latest
 
 ## Code Quality Requirements
 
-**CRITICAL:** Before committing any changes, you MUST ensure both `make test` and `make lint` pass without errors. This applies to ALL changes, regardless of who made them (human, Claude, or other tools/linters).
-
-```bash
-# Always run before committing:
-make test    # Must pass: gosec, go fmt, go test (with race detector), go vet
-make lint    # Must pass: golangci-lint with zero issues
-```
-
-If either command fails:
-1. Fix all reported issues
-2. Re-run both commands to verify
-3. Only commit after both pass
-
-This ensures code quality, prevents broken releases, and maintains consistency across the codebase.
+Before committing, `make test` and `make lint` must both pass with zero issues. This covers every change in the commit, whoever made it (human, Claude or a tool).
 
 ## Keeping Documentation in Sync
 
@@ -85,10 +72,10 @@ go get github.com/slackmgr/plugins/sqs@v0.2.0
 
 ### Release process
 
-1. **Update the plugin's `CHANGELOG.md` first** — this is MANDATORY before creating any tag.
-   - Review every commit since the last tag for this plugin: `git log <plugin>/v<last>..HEAD --oneline`
-   - Every relevant commit MUST be represented under the correct section (`Added`, `Changed`, `Fixed`, `Removed`)
-   - Add the new version section above `[Unreleased]` with today's date
+1. **Update the plugin's `CHANGELOG.md` first**. Never tag without it.
+   - Review every commit since the last tag for this plugin: `git log <plugin>/v<last>..HEAD --oneline` (read the log, do not rely on memory)
+   - Every relevant commit must be represented under the correct section (`Added`, `Changed`, `Fixed`, `Removed`)
+   - Add the new version section below `[Unreleased]` with today's date
    - Update the comparison links at the bottom of the file
 
 2. **Commit the changelog:**
@@ -119,8 +106,6 @@ Follows [Semantic Versioning](https://semver.org/) per plugin:
 
 ### Rules
 
-- **NEVER** create a tag without updating the plugin's `CHANGELOG.md` first
-- **ALWAYS** review all commits since the last tag for that plugin — do not rely on memory or summaries
 - Tags in this repo are plugin-scoped; a `sqs/vX.Y.Z` tag has no meaning for other plugins
 - The `dynamodb` plugin (retired) and the `postgres` plugin (moved to `core/postgres`) are deleted. Keep their tags and releases. There are no database plugins: the database is part of `core`
 
