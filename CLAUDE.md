@@ -81,7 +81,7 @@ go get github.com/slackmgr/plugins/sqs@v0.2.0
 2. **Commit the changelog:**
    ```bash
    git add <plugin>/CHANGELOG.md
-   git commit -m "<plugin>: update CHANGELOG for v X.Y.Z"
+   git commit -m "<plugin>: update CHANGELOG for vX.Y.Z"
    ```
 
 3. **Create and push the tag:**
